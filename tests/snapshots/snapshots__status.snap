@@ -1,0 +1,61 @@
+---
+source: tests/snapshots.rs
+expression: f.json(&o)
+---
+{
+  "api_version": 1,
+  "device": "cpu",
+  "generation": 2,
+  "indexer": {
+    "job": null,
+    "pending": null,
+    "recent": [
+      {
+        "error": null,
+        "finished_at": "[time]",
+        "full": false,
+        "id": 1,
+        "papers": null,
+        "queued_at": "[time]",
+        "sources": [
+          "api"
+        ],
+        "started_at": "[time]",
+        "state": "done",
+        "summary": {
+          "added": 3,
+          "elapsed_s": "[secs]",
+          "errors": [],
+          "md_reused": 0,
+          "md_written": 2,
+          "ocr_pages": 0,
+          "passages_added": 7,
+          "removed": 0,
+          "scanned": 3,
+          "unchanged": 0,
+          "updated": 0,
+          "warnings": [
+            "roe1983cavity: 1 flagged page(s) left without OCR: [2]"
+          ]
+        }
+      }
+    ],
+    "running": null
+  },
+  "last_index": "[time]",
+  "md_files": 2,
+  "model": "hash-256",
+  "notes": 3,
+  "ocr_available": true,
+  "ocr_pages": 0,
+  "papers_indexed": 3,
+  "passages": 7,
+  "server_version": "0.1.0",
+  "stale_md": [],
+  "state_dir": "[TMP]/state",
+  "vault": "[TMP]/vault",
+  "vector_file_bytes": 7296,
+  "vector_rows": 7,
+  "vector_tombstones": 0,
+  "watcher": false
+}

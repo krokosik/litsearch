@@ -1,0 +1,10 @@
+[package]
+name = "spike-pdf"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+pdf-inspector = "1.27.2"
+pdf_oxide = "=0.3.78"
+serde_json = "1"

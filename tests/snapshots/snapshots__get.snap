@@ -1,0 +1,55 @@
+---
+source: tests/snapshots.rs
+expression: f.json(&o)
+---
+{
+  "abstract": "We describe a synthetic optical comb generator built around a phase modulator inside an amplified fiber loop, with exact referencing to a supplied microwave frequency and tunable comb line spacing.",
+  "annotations": [
+    {
+      "comment": "check the loop gain",
+      "page": 1,
+      "quote": "Fig. 1 and the abstract frame the problem."
+    },
+    {
+      "comment": "good headline number",
+      "page": 1,
+      "quote": "Up to 100 comb lines are produced within a 40 dB envelope"
+    },
+    {
+      "comment": "estimate ours too",
+      "page": 2,
+      "quote": "With a modulation index of 1.8 the spectrum follows a Bessel function envelope."
+    },
+    {
+      "comment": "read about Brillouin instability; narrow linewidth lasers seem to be a problem",
+      "page": 2,
+      "quote": "it was found necessary to broaden the linewidth in order to suppress Brillouin induced instability in the comb spectrum."
+    },
+    {
+      "comment": null,
+      "page": 2,
+      "quote": "the modulation frequency should be a harmonic of the round trip frequency of the fiber loop"
+    }
+  ],
+  "authors": [
+    "J. Doe",
+    "A. Smith"
+  ],
+  "citekey": "doe1999combloop",
+  "doi": "10.0000/synthetic.1999.1",
+  "has_pdf": true,
+  "key_points": "",
+  "note_path": "ZETA/PAPERS/@doe1999combloop.md",
+  "notes": "",
+  "ocr_pages": [],
+  "pages": 3,
+  "status": "read",
+  "tags": [
+    "literature_note",
+    "topic/terahertz/eo-comb/fiber-loop"
+  ],
+  "title": "A Tunable Fiber Loop Comb Generator",
+  "venue": "Journal of Synthetic Physics",
+  "wikilink": "[[@doe1999combloop]]",
+  "year": 1999
+}

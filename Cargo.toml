@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [".", "spikes/spike-pdf", "spikes/spike-ort"]
+
+[package]
+name = "litsearch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Literature search over an Obsidian vault: PDF to Markdown, hybrid BM25 + vector search"
+license = "MIT"
+
+[lib]
+name = "litsearch"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lit"
+path = "src/main.rs"
+required-features = ["client"]
+
+[features]
+default = ["server"]
+# Slim build: HTTP client, vault, markdown cache read, cite, text-only PDF extraction.
+# No ORT, no PDFium, no tantivy.
+client = ["dep:ureq"]
+# Full build: `lit serve` (axum), embeddings, BM25, vector store, OCR.
+server = [
+    "client", "ocr", "dep:fastembed", "dep:ort", "dep:tantivy", "dep:rusqlite", "dep:memmap2",
+    "dep:rayon", "dep:axum", "dep:tokio", "dep:notify", "dep:tracing", "dep:tracing-subscriber",
+]
+ocr = ["pdf-inspector/ocr"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+pdf-inspector = "1.27.2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+sha2 = "0.10"
+toml = "0.8"
+unicode-normalization = "0.1"
+
+ureq = { version = "2", default-features = false, features = ["json", "tls"], optional = true }
+axum = { version = "0.8", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"], optional = true }
+notify = { version = "8", optional = true }
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+
+fastembed = { version = "=7.0.0", default-features = false, features = ["ort-load-dynamic", "hf-hub-rustls-tls"], optional = true }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["cuda"], optional = true }
+tantivy = { version = "0.27", optional = true }
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+memmap2 = { version = "0.9", optional = true }
+rayon = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+insta = { version = "1", features = ["json", "redactions"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

@@ -1,0 +1,13 @@
+---
+source: tests/snapshots.rs
+expression: f.json(&o)
+---
+{
+  "citekey": "doe1999combloop",
+  "next_pages": null,
+  "ocr_pages": [],
+  "pages_returned": "1",
+  "pages_total": 3,
+  "text": "<!-- page 1 -->\n\n*Journal of Synthetic Physics, Vol. 11, No. 5, May 1999*\n\n# A Tunable Fiber Loop Comb Generator\n\n## Abstract\n\nWe describe a synthetic optical comb generator built around a phase modulator inside an amplified fiber loop. The loop gives exact referencing to a supplied microwave frequency and a tunable comb line spacing. Up to 100 comb lines are produced within a 40 dB envelope, with spacings adjustable from 1 to 25 GHz.\n\n## I. Introduction\n\nDense channel plans need many evenly spaced optical carriers. A fiber loop comb generator offers an alternative to multi-frequency lasers and to nonlinear mixing in dispersion shifted fiber. In this letter we report a compact all fiber design whose line spacing is set by one microwave synthesizer. The same loop can be pumped at 980 nm and tuned over the full gain band of the amplifier. The remaining sections describe the setup, the measured spectra and the limits set by the electro-magnetic bandwidth of the modulator.\n",
+  "truncated": false
+}

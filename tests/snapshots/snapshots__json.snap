@@ -1,0 +1,18 @@
+---
+source: tests/snapshots.rs
+expression: f.json(&o)
+---
+{
+  "entry_type": "article",
+  "fields": {
+    "author": "Doe, J. and Smith, A.",
+    "doi": "10.0000/synthetic.1999.1",
+    "journal": "Journal of Synthetic Physics",
+    "month": "6",
+    "pages": "551--553",
+    "title": "A Tunable {Fiber} Loop {Comb} Generator",
+    "volume": "11",
+    "year": "1999"
+  },
+  "key": "doe1999combloop"
+}

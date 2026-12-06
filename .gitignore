@@ -1,0 +1,4 @@
+target/
+spikes/out/
+tests/fixtures/vault/.litsearch/
+result*

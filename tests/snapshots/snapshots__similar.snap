@@ -1,0 +1,35 @@
+---
+source: tests/snapshots.rs
+expression: f.json(&o)
+---
+[
+  {
+    "authors": [
+      "R. Roe",
+      "P. Poe"
+    ],
+    "citekey": "roe1983cavity",
+    "note_path": "ZETA/PAPERS/@roe1983cavity.md",
+    "pages": null,
+    "passage": "Cavity Enhanced Emission of a Model Atom\nR. Roe, P. Poe (1983) Journal of Synthetic Physics\nTags: topic/fundamentals",
+    "score": 0.2565,
+    "source": "abstract",
+    "title": "Cavity Enhanced Emission of a Model Atom",
+    "wikilink": "[[@roe1983cavity]]",
+    "year": 1983
+  },
+  {
+    "authors": [
+      "P. Poe"
+    ],
+    "citekey": "poe2025matrices",
+    "note_path": "ZETA/PAPERS/@poe2025matrices.md",
+    "pages": null,
+    "passage": "Simultaneous Diagonalization of Two Matrices: A Congruence Study\nP. Poe (2025) Journal of Synthetic Physics\nTags: topic/tooling/software\n\nWe study simultaneous diagonalization of two matrices under congruence. Assume that two nonsingular matrices have commuting cosquares; then one similarity brings both to diagonal form, and the matrix congruence orbits satisfy a permutability relation.",
+    "score": 0.2003,
+    "source": "abstract",
+    "title": "Simultaneous Diagonalization of Two Matrices: A Congruence Study",
+    "wikilink": "[[@poe2025matrices]]",
+    "year": 2025
+  }
+]

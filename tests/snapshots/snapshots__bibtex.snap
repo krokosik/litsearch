@@ -1,0 +1,14 @@
+---
+source: tests/snapshots.rs
+expression: "String::from_utf8_lossy(&o.stdout)"
+---
+@article{doe1999combloop,
+	author = {Doe, J. and Smith, A.},
+	journal = {Journal of Synthetic Physics},
+	doi = {10.0000/synthetic.1999.1},
+	year = {1999},
+	month = {6},
+	pages = {551--553},
+	title = {A Tunable {Fiber} Loop {Comb} Generator},
+	volume = {11},
+}
