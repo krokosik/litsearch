@@ -1,12 +1,14 @@
-# litsearch Phase 1 spike findings
+# Extraction and OCR findings (from the original spikes)
+
+The embedding, `ort` pinning and GPU parts of the spikes are gone with the vector search; what is left is
+what still matters for `lit convert`.
 
 Host: a laptop with an RTX 3060 (16 threads). Dev shell: `flake.nix` (nixos-unstable; rustc 1.99.1).
-Reproduce: `nix develop --command cargo run --release -p spike-pdf -- <pdf-dir> census|extract <keys>` and `-p spike-ort -- embed|ocr`.
-The raw per-paper data came from a private library and is not published. Outputs in `spikes/out/` are gitignored.
+The spike programs were removed; use `lit pdf info <pdf>` for the same per-page triage. The raw per-paper data came from a private library and is not published.
 
 ## nixpkgs attributes that worked
-- `pkgs.onnxruntime` (1.27.1 in this nixpkgs; `libonnxruntime.so` -> `ORT_DYLIB_PATH`). Works with `ort =2.0.0-rc.13`.
-  This pkgs is non-CUDA by default: `cudaSupport` defaults to true only when `config.cudaSupport` is set, so embedding ran on CPU.
+- `pkgs.onnxruntime` (1.27.1 in this nixpkgs; `libonnxruntime.so` -> `ORT_DYLIB_PATH`). Works with `ort =2.0.0-rc.13` (the version pdf-inspector pins).
+  This pkgs is non-CUDA by default, so OCR runs on CPU.
 - `pkgs.pdfium` (8110; `pdfium-binaries` is a deprecated alias for it; `lib/libpdfium.so` -> `PDFIUM_LIB_PATH`).
 - OCR needs rustc >= 1.95 (oar-ocr MSRV); nixpkgs rustc 1.99 is fine.
 
@@ -58,21 +60,6 @@ Speed on CPU: ~2.4 s/page (2 pages in 4.7-5.0 s incl. model load).
   errors: `〈Q〉` read as `<Q>`, some `Q’n` / `(3.2)` slips. Usable for search, not for quoting numbers/equations.
 - `hosted_recommended` was empty for both. Auto mode only OCRs flagged pages.
 
-## Q3 `ort` compatibility
-- `fastembed 7.8.0` (also 7.1.6 to 7.7.1) pins `ort =2.0.0-rc.15`; pdf-inspector 1.27.2 pins `=2.0.0-rc.13`.
-  Cargo refuses to resolve: "all possible versions conflict".
-- **(a) works: `fastembed = "=7.0.0"`** pins `ort =2.0.0-rc.13`. `cargo tree -i ort` = single `ort v2.0.0-rc.13`
-  (fastembed 7.0.0, oar-ocr-core 0.9.2, pdf-inspector). Features `ort-load-dynamic` + `hf-hub-rustls-tls` exist there.
-  Both compile and run in ONE binary (`spike-ort`). 7.0.0 has dense `EmbeddingModel::BGEM3` (fp32, 1024d) and
-  `RerankerModel::BGERerankerV2M3`.
-  Not tried (b): `[patch]` cannot make two `=` pins agree without forking; (c) separate OCR helper binary is the fallback if
-  fastembed 7.0.0 later becomes a problem, but is not needed now.
-- Bonus: bge-m3 on CPU via nixpkgs ORT 1.27.1: load 21.7 s (cached, 2.2 GB under `$FASTEMBED_CACHE_DIR`),
-  3 sentences in 305 ms, dim 1024; cos(EN,PL translation)=0.85, cos(EN, matrix text)=0.29.
-- Caveat: nixpkgs `onnxruntime` here is CPU-only. The GPU host needs the CUDA variant (`onnxruntime.override { cudaSupport = true; }`
-  via `cudaPkgs`) and the CUDA EP registered in fastembed (7.0.0 has `with_execution_providers`); untested on this host.
-
 ## Decisions
 1. Use pdf-inspector, with own dehyphenation, header/footer stripping and NFKC; page provenance is trustworthy.
-2. OCR is required for ~28 docs / 18% of pages; enable `ocr` on the server, route by `needs_ocr`, not `classify_pdf_mem`.
-3. Pin `fastembed =7.0.0` + `pdf-inspector 1.27.2 (ocr)`; revisit when either bumps `ort`. Fallback (c) stays documented.
+2. OCR is needed for ~18% of pages in this kind of library; route by `needs_ocr`, not `classify_pdf_mem`.

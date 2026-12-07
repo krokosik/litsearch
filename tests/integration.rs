@@ -1,49 +1,16 @@
-#![cfg(feature = "server")]
-//! End-to-end on a copy of the fixture vault with the deterministic hash embedder (no models).
+//! Library-level end to end on a copy of the fixture vault: `convert` (incremental, `--full`,
+//! `--papers`), `status`, `read`, `get`, `cite`. OCR is off, so no models are needed.
 
-use litsearch::config::Config;
-use litsearch::embed::HashEmbedder;
-use litsearch::index::{self, IndexOptions, Stores};
+mod common;
+
+use common::*;
+use litsearch::convert::{self, ConvertOptions};
 use litsearch::pdf::OcrMode;
-use litsearch::search::{self, Mode, SearchOptions};
-use litsearch::store::meta::Filters;
-use litsearch::{mdcache, vault};
-use std::path::Path;
+use litsearch::{local, mdcache, status, vault};
+use std::time::{Duration, SystemTime};
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let (src, dst) = (e.path(), to.join(e.file_name()));
-        if src.is_dir() {
-            if e.file_name() == ".litsearch" {
-                continue;
-            }
-            copy_dir(&src, &dst);
-        } else {
-            std::fs::copy(&src, &dst).unwrap();
-        }
-    }
-}
-
-fn setup() -> (tempfile::TempDir, Config) {
-    let d = tempfile::tempdir().unwrap();
-    let vault_dir = d.path().join("vault");
-    copy_dir(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault"),
-        &vault_dir,
-    );
-    let cfg = Config {
-        vault: vault_dir,
-        state_dir: d.path().join("state"),
-        model_cache: d.path().join("m"),
-        server: None,
-    };
-    (d, cfg)
-}
-
-fn opts() -> IndexOptions {
-    IndexOptions {
+fn opts() -> ConvertOptions {
+    ConvertOptions {
         ocr: OcrMode::Off,
         progress: false,
         ..Default::default()
@@ -51,163 +18,229 @@ fn opts() -> IndexOptions {
 }
 
 #[test]
-fn index_search_incremental() {
-    let (_d, cfg) = setup();
-    let emb = HashEmbedder::default();
-    let mut st = Stores::open(&cfg, &emb).unwrap();
+fn convert_is_incremental() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    assert!(!cfg.md_dir().exists());
 
-    let s = index::run(&cfg, &mut st, &emb, &opts()).unwrap();
+    let s = convert::run(cfg, &opts()).unwrap();
     assert_eq!(
-        (s.scanned, s.added, s.unchanged, s.errors.len()),
-        (3, 3, 0, 0),
+        (
+            s.scanned,
+            s.md_written,
+            s.md_current,
+            s.no_pdf,
+            s.errors.len()
+        ),
+        (3, 2, 0, 1, 0),
         "{s:?}"
     );
-    assert_eq!(s.md_written, 2);
     let md = std::fs::read_to_string(cfg.md_path("doe1999combloop")).unwrap();
     assert!(
         md.contains("citekey: doe1999combloop")
             && md.contains("<!-- page 1 -->")
             && md.contains("source_sha256:")
-    );
-
-    // has_pdf is false for the note whose PDF is not in the fixture
-    assert!(
-        !st.meta
-            .get_paper("poe2025matrices")
-            .unwrap()
-            .unwrap()
-            .has_pdf
+            && md.contains("source_mtime:")
+            && md.contains("source_size:")
     );
     assert!(
-        st.meta
-            .get_paper("doe1999combloop")
-            .unwrap()
-            .unwrap()
-            .has_pdf
+        !cfg.md_path("poe2025matrices").exists(),
+        "note without a PDF"
     );
 
-    // keyword search finds the comb paper (pdf text and annotations), per-paper cap holds
-    let mut o = SearchOptions::new("fiber loop comb generator");
-    o.mode = Mode::Keyword;
-    o.per_paper = 2;
-    let hits = search::search(&st.meta, &st.vectors, &st.bm25, &emb, &o).unwrap();
-    assert_eq!(hits[0].citekey, "doe1999combloop");
-    assert!(
-        hits.iter()
-            .filter(|h| h.citekey == "doe1999combloop")
-            .count()
-            <= 2
-    );
-    assert_eq!(hits[0].wikilink, "[[@doe1999combloop]]");
-
-    // annotation quotes are searchable with their page
-    let mut o = SearchOptions::new("Brillouin induced instability narrow linewidth");
-    o.mode = Mode::Keyword;
-    let hits = search::search(&st.meta, &st.vectors, &st.bm25, &emb, &o).unwrap();
-    assert!(
-        hits.iter().any(|h| h.source == "notes"
-            && h.passage.contains("Brillouin")
-            && h.pages.as_deref().is_some_and(|p| p.ends_with('2'))),
-        "{hits:#?}"
-    );
-
-    // hybrid + filters
-    let mut o = SearchOptions::new("matrix congruence");
-    o.filters = Filters {
-        has_pdf: Some(false),
-        ..Default::default()
-    };
-    let hits = search::search(&st.meta, &st.vectors, &st.bm25, &emb, &o).unwrap();
-    assert!(!hits.is_empty() && hits.iter().all(|h| h.citekey == "poe2025matrices"));
-    let mut o = SearchOptions::new("comb");
-    o.filters = Filters {
-        year_from: Some(2000),
-        ..Default::default()
-    };
-    assert!(
-        search::search(&st.meta, &st.vectors, &st.bm25, &emb, &o)
-            .unwrap()
-            .iter()
-            .all(|h| h.citekey != "doe1999combloop")
-    );
-
-    // second run: nothing changes, md reused
-    let s = index::run(&cfg, &mut st, &emb, &opts()).unwrap();
-    assert_eq!((s.unchanged, s.added, s.updated), (3, 0, 0), "{s:?}");
-    assert_eq!(s.md_written, 0);
-
-    // edit a note (content change): only that paper updates
-    let p = vault::note_path_for(&cfg, "poe2025matrices");
-    let mut text = std::fs::read_to_string(&p).unwrap();
-    text = text.replacen(
-        "## Key points\n",
-        "## Key points\n- uses zebra quokka congruence trick\n",
-        1,
-    );
-    std::fs::write(&p, text).unwrap();
-    let s = index::run(&cfg, &mut st, &emb, &opts()).unwrap();
-    assert_eq!((s.updated, s.unchanged), (1, 2), "{s:?}");
-    let mut o = SearchOptions::new("zebra quokka");
-    o.mode = Mode::Keyword;
+    // second pass: both skipped by mtime+size, nothing rewritten
+    let before = std::fs::read(cfg.md_path("doe1999combloop")).unwrap();
+    let s = convert::run(cfg, &opts()).unwrap();
+    assert_eq!((s.md_written, s.md_current), (0, 2), "{s:?}");
     assert_eq!(
-        search::search(&st.meta, &st.vectors, &st.bm25, &emb, &o).unwrap()[0].citekey,
-        "poe2025matrices"
+        before,
+        std::fs::read(cfg.md_path("doe1999combloop")).unwrap()
     );
-    assert!(st.vectors.tombstones() > 0);
 
-    // replacing a PDF regenerates its markdown
-    let pdf_a = cfg
-        .vault
-        .join("SYSTEM/BIBLIB/doe1999combloop/doe1999combloop.pdf");
-    let pdf_b = cfg
-        .vault
-        .join("SYSTEM/BIBLIB/roe1983cavity/roe1983cavity.pdf");
-    let before = mdcache::read_frontmatter(&cfg.md_path("doe1999combloop")).unwrap();
-    std::fs::copy(&pdf_b, &pdf_a).unwrap();
-    let s = index::run(&cfg, &mut st, &emb, &opts()).unwrap();
-    assert_eq!(s.md_written, 1, "{s:?}");
-    let after = mdcache::read_frontmatter(&cfg.md_path("doe1999combloop")).unwrap();
-    assert_ne!(before.source_sha256, after.source_sha256);
-
-    // deleting a note removes the paper
-    std::fs::remove_file(vault::note_path_for(&cfg, "roe1983cavity")).unwrap();
-    let s = index::run(&cfg, &mut st, &emb, &opts()).unwrap();
-    assert_eq!(s.removed, 1);
-    assert!(st.meta.get_paper("roe1983cavity").unwrap().is_none());
-    let mut o = SearchOptions::new("cavity enhanced spontaneous emission");
-    o.mode = Mode::Keyword;
-    assert!(
-        search::search(&st.meta, &st.vectors, &st.bm25, &emb, &o)
-            .unwrap()
-            .iter()
-            .all(|h| h.citekey != "roe1983cavity")
-    );
-}
-
-#[test]
-fn md_only_and_papers_filter() {
-    let (_d, cfg) = setup();
-    let s = index::run_md_only(
-        &cfg,
-        &IndexOptions {
-            papers: Some(vec!["doe1999combloop".into()]),
+    // `--full` converts again
+    let s = convert::run(
+        cfg,
+        &ConvertOptions {
+            full: true,
             ..opts()
         },
     )
     .unwrap();
-    assert_eq!((s.scanned, s.md_written), (1, 1));
-    assert!(!cfg.md_path("roe1983cavity").exists());
-    assert!(!cfg.state_dir.exists());
-    // read slices the cached markdown
-    let r = mdcache::read(&cfg, "doe1999combloop", Some("2"), 10_000).unwrap();
-    assert_eq!(r.pages_returned, "2");
-    assert!(r.text.starts_with("<!-- page 2 -->"));
+    assert_eq!((s.md_written, s.md_current), (2, 0), "{s:?}");
+
+    // `--papers` selects; an unknown key is reported
+    std::fs::remove_file(cfg.md_path("roe1983cavity")).unwrap();
+    std::fs::remove_file(cfg.md_path("doe1999combloop")).unwrap();
+    let s = convert::run(
+        cfg,
+        &ConvertOptions {
+            papers: Some(vec!["doe1999combloop".into(), "nope".into()]),
+            ..opts()
+        },
+    )
+    .unwrap();
+    assert_eq!((s.scanned, s.md_written), (1, 1), "{s:?}");
+    assert_eq!(s.errors, vec!["nope: no paper note"]);
+    assert!(cfg.md_path("doe1999combloop").exists() && !cfg.md_path("roe1983cavity").exists());
 }
 
 #[test]
-fn cite_from_refs_bib() {
-    let (_d, cfg) = setup();
-    let e = vault::bib_entry(&cfg, "doe1999combloop").unwrap();
+fn touched_pdf_is_rehashed_not_reconverted_and_replaced_pdf_is() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    convert::run(cfg, &opts()).unwrap();
+    let key = "doe1999combloop";
+    let first = mdcache::read_frontmatter(&cfg.md_path(key)).unwrap();
+
+    // same bytes, newer mtime: sha matches, the stamp is refreshed, nothing is converted
+    let pdf = f.pdf(key);
+    let later = SystemTime::now() + Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&pdf)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let s = convert::run(cfg, &opts()).unwrap();
+    assert_eq!((s.md_written, s.md_current), (0, 2), "{s:?}");
+    let touched = mdcache::read_frontmatter(&cfg.md_path(key)).unwrap();
+    assert_eq!(touched.source_sha256, first.source_sha256);
+    assert_ne!(touched.source_mtime, first.source_mtime);
+    assert_eq!(touched.generated, first.generated);
+    assert_eq!(
+        mdcache::parse_pages(&std::fs::read_to_string(cfg.md_path(key)).unwrap()).len(),
+        3,
+        "body kept by restamp"
+    );
+
+    // different bytes: converted again
+    std::fs::copy(f.pdf("roe1983cavity"), &pdf).unwrap();
+    let s = convert::run(cfg, &opts()).unwrap();
+    assert_eq!(s.md_written, 1, "{s:?}");
+    let after = mdcache::read_frontmatter(&cfg.md_path(key)).unwrap();
+    assert_ne!(first.source_sha256, after.source_sha256);
+}
+
+#[test]
+fn legacy_markdown_without_stamp_is_checked_by_sha_then_stamped() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    convert::run(cfg, &opts()).unwrap();
+    let p = cfg.md_path("doe1999combloop");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let legacy: String = text
+        .lines()
+        .filter(|l| !l.starts_with("source_mtime:") && !l.starts_with("source_size:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    std::fs::write(&p, legacy).unwrap();
+    let r = status::report(cfg, false).unwrap();
+    assert_eq!(r.unverified_md, 1);
+    let s = convert::run(cfg, &opts()).unwrap();
+    assert_eq!((s.md_written, s.md_current), (0, 2), "{s:?}");
+    assert!(
+        mdcache::read_frontmatter(&p)
+            .unwrap()
+            .source_mtime
+            .is_some()
+    );
+    assert_eq!(status::report(cfg, false).unwrap().unverified_md, 0);
+}
+
+#[test]
+fn status_reports_missing_stale_and_ocr() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    let r = status::report(cfg, false).unwrap();
+    assert_eq!((r.notes, r.with_pdf, r.md_files), (3, 2, 0));
+    assert_eq!(r.missing_md, vec!["doe1999combloop", "roe1983cavity"]);
+    assert!(r.md_dir.ends_with(".litsearch/md"));
+
+    convert::run(cfg, &opts()).unwrap();
+    let r = status::report(cfg, false).unwrap();
+    assert!(r.missing_md.is_empty(), "{r:?}");
+    assert_eq!((r.md_files, r.ocr_pages), (2, 0));
+    // the roe fixture PDF has a page the extractor flags for OCR; with OCR in the build, a
+    // later `lit convert` would retry it, so it counts as stale
+    assert_eq!(r.ocr_pending_pages, 1, "{r:?}");
+    let pending: Vec<_> = r
+        .stale_md
+        .iter()
+        .map(|s| (s.citekey.as_str(), s.reason.as_str()))
+        .collect();
+    let expect_pending: &[(&str, &str)] = if litsearch::ocr::AVAILABLE {
+        &[("roe1983cavity", "ocr_pending")]
+    } else {
+        &[]
+    };
+    assert_eq!(pending, expect_pending);
+
+    // PDF replaced: stale by stamp; deep agrees
+    std::fs::copy(f.pdf("roe1983cavity"), f.pdf("doe1999combloop")).unwrap();
+    for deep in [false, true] {
+        let r = status::report(cfg, deep).unwrap();
+        assert_eq!(r.deep, deep);
+        assert!(
+            r.stale_md
+                .iter()
+                .any(|s| s.citekey == "doe1999combloop" && s.reason == "pdf_changed"),
+            "{r:?}"
+        );
+    }
+
+    // a markdown file whose note is gone
+    std::fs::copy(
+        cfg.md_path("roe1983cavity"),
+        cfg.md_dir().join("gone2000.md"),
+    )
+    .unwrap();
+    assert_eq!(
+        status::report(cfg, false).unwrap().orphan_md,
+        vec!["gone2000"]
+    );
+}
+
+#[test]
+fn flagged_pages_without_ocr_are_pending_and_retried() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    std::fs::write(f.pdf("roe1983cavity"), scanned_pdf()).unwrap();
+    let s = convert::run(cfg, &opts()).unwrap();
+    assert_eq!(s.md_written, 2, "{s:?}");
+    assert!(
+        s.warnings.iter().any(|w| w.contains("without OCR")),
+        "{s:?}"
+    );
+    let fm = mdcache::read_frontmatter(&cfg.md_path("roe1983cavity")).unwrap();
+    assert_eq!(fm.ocr_pending, vec![1]);
+
+    let r = status::report(cfg, false).unwrap();
+    assert_eq!(r.ocr_pending_pages, 1);
+    if litsearch::ocr::AVAILABLE {
+        // a build with OCR would retry this paper: reported stale, and `--ocr off` skips it
+        assert_eq!(r.stale_md[0].reason, "ocr_pending");
+        let s = convert::run(cfg, &opts()).unwrap();
+        assert_eq!((s.md_written, s.md_current), (0, 2), "{s:?}");
+    }
+}
+
+#[test]
+fn read_get_cite() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    assert!(matches!(
+        local::read(cfg, "doe1999combloop", None, 100),
+        Err(local::ReadError::MdMissing { .. })
+    ));
+    convert::run(cfg, &opts()).unwrap();
+    let r = local::read(cfg, "doe1999combloop", Some("2"), 10_000).unwrap();
+    assert_eq!(r.pages_returned, "2");
+    assert!(r.text.starts_with("<!-- page 2 -->"));
+    let g = local::get(cfg, "doe1999combloop").unwrap().unwrap();
+    assert_eq!((g.pages, g.has_pdf), (Some(3), true));
+    assert!(local::get(cfg, "nope").unwrap().is_none());
+    let e = vault::bib_entry(cfg, "doe1999combloop").unwrap();
     assert!(e.raw.starts_with("@article{doe1999combloop,"));
-    assert!(vault::bib_entry(&cfg, "nope").is_err());
+    assert!(vault::bib_entry(cfg, "nope").is_err());
 }

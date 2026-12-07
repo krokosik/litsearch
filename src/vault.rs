@@ -506,12 +506,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> Config {
-        Config {
-            vault: "/v".into(),
-            state_dir: "/s".into(),
-            model_cache: "/m".into(),
-            server: None,
-        }
+        Config { vault: "/v".into() }
     }
 
     const NOTE: &str = r#"---

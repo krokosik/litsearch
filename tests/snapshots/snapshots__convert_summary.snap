@@ -1,0 +1,17 @@
+---
+source: tests/snapshots.rs
+expression: v
+---
+{
+  "elapsed_s": "[secs]",
+  "errors": [],
+  "md_current": 0,
+  "md_dir": "[TMP]/vault/.litsearch/md",
+  "md_written": 2,
+  "no_pdf": 1,
+  "ocr_pages": 0,
+  "scanned": 3,
+  "warnings": [
+    "roe1983cavity: 1 flagged page(s) left without OCR: [2]"
+  ]
+}

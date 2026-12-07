@@ -13,6 +13,20 @@ expression: all
     "error": "error",
     "message": "no refs.bib entry for `nope`"
   },
+  "convert_unknown_paper": {
+    "_exit": 1,
+    "elapsed_s": "[secs]",
+    "errors": [
+      "nope: no paper note"
+    ],
+    "md_current": 0,
+    "md_dir": "[TMP]/vault/.litsearch/md",
+    "md_written": 0,
+    "no_pdf": 0,
+    "ocr_pages": 0,
+    "scanned": 0,
+    "warnings": []
+  },
   "get_not_found": {
     "_exit": 1,
     "error": "not_found",
@@ -25,33 +39,8 @@ expression: all
   },
   "read_md_missing": {
     "_exit": 1,
-    "citekey": "poe2025matrices",
+    "citekey": "roe1983cavity",
     "error": "md_missing",
-    "hint": "lit index --papers poe2025matrices"
-  },
-  "rerank_unavailable": {
-    "_exit": 1,
-    "error": "rerank_unavailable",
-    "message": "this server has no reranker configured",
-    "status": 501
-  },
-  "search_empty_query": {
-    "_exit": 1,
-    "error": "bad_request",
-    "message": "empty query",
-    "status": 400
-  },
-  "search_unreachable": {
-    "_exit": 3,
-    "detail": "http://127.0.0.1:1/v1/search: Connection Failed: Connect error: Connection refused (os error 111)",
-    "error": "server_unreachable",
-    "hint": "the lit server runs on another machine (`lit serve`): check that it is powered on and Tailscale is up. `lit read`, `lit get` and `lit cite` still work offline.",
-    "server": "http://127.0.0.1:1"
-  },
-  "similar_not_indexed": {
-    "_exit": 1,
-    "error": "not_indexed",
-    "message": "`nope` is not in the index",
-    "status": 404
+    "hint": "lit convert --papers roe1983cavity"
   }
 }

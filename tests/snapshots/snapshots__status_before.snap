@@ -1,0 +1,22 @@
+---
+source: tests/snapshots.rs
+expression: f.json(&o)
+---
+{
+  "deep": false,
+  "md_dir": "[TMP]/vault/.litsearch/md",
+  "md_files": 0,
+  "missing_md": [
+    "doe1999combloop",
+    "roe1983cavity"
+  ],
+  "notes": 3,
+  "ocr_available": "[bool]",
+  "ocr_pages": 0,
+  "ocr_pending_pages": 0,
+  "orphan_md": [],
+  "stale_md": [],
+  "unverified_md": 0,
+  "vault": "[TMP]/vault",
+  "with_pdf": 2
+}

@@ -1,0 +1,19 @@
+---
+source: tests/snapshots.rs
+expression: f.json(&o)
+---
+{
+  "deep": true,
+  "md_dir": "[TMP]/vault/.litsearch/md",
+  "md_files": 2,
+  "missing_md": [],
+  "notes": 3,
+  "ocr_available": "[bool]",
+  "ocr_pages": 0,
+  "ocr_pending_pages": 1,
+  "orphan_md": [],
+  "stale_md": "[depends on OCR in the build]",
+  "unverified_md": 0,
+  "vault": "[TMP]/vault",
+  "with_pdf": 2
+}

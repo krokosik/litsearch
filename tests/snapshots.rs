@@ -1,58 +1,39 @@
-#![cfg(feature = "server")]
-//! JSON snapshots of what `lit` prints, run through the real binary against the in-process
-//! server on the fixture vault with the hash embedder. Volatile fields (timestamps,
-//! durations, temp paths) are redacted.
+//! JSON snapshots of what `lit` prints, through the real binary on the fixture vault.
+//! Volatile fields (timestamps, durations, temp paths) are redacted.
 
 mod common;
 
 use common::*;
-use insta::{assert_json_snapshot, rounded_redaction};
+use insta::assert_json_snapshot;
 
 fn fixture() -> Fixture {
-    let f = Fixture::start(Extra::default());
-    f.index();
+    let f = Fixture::new();
+    f.convert(&[]);
     f
 }
 
 #[test]
-fn search_hybrid() {
-    let f = fixture();
-    let o = f.lit(&[
-        "search",
-        "optical comb generator fiber loop",
-        "--limit",
-        "4",
-    ]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_json_snapshot!(f.json(&o), {"[].score" => rounded_redaction(4)});
+fn convert_summary() {
+    let f = Fixture::new();
+    let v = f.convert(&[]);
+    assert_json_snapshot!(v, {".elapsed_s" => "[secs]"});
+    // second run: everything current
+    let v = f.convert(&[]);
+    assert_json_snapshot!("convert_summary_second_run", v, {".elapsed_s" => "[secs]"});
 }
 
 #[test]
-fn search_keyword_with_filters() {
-    let f = fixture();
-    let o = f.lit(&[
-        "search",
-        "Brillouin linewidth",
-        "--mode",
-        "keyword",
-        "--topic",
-        "terahertz",
-        "--status",
-        "read",
-        "--year-to",
-        "2000",
-        "--has-pdf",
-    ]);
+fn status_before_and_after() {
+    let f = Fixture::new();
+    let o = f.lit(&["status"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_json_snapshot!(f.json(&o), {"[].score" => rounded_redaction(4)});
-}
-
-#[test]
-fn similar() {
-    let f = fixture();
-    let o = f.lit(&["similar", "doe1999combloop", "--limit", "3"]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_json_snapshot!(f.json(&o), {"[].score" => rounded_redaction(4)});
+    assert_json_snapshot!("status_before", f.json(&o), {".ocr_available" => "[bool]"});
+    f.convert(&[]);
+    let o = f.lit(&["status", "--deep"]);
+    assert_json_snapshot!("status_after_deep", f.json(&o), {
+        ".ocr_available" => "[bool]",
+        ".stale_md" => "[depends on OCR in the build]",
+    });
 }
 
 #[test]
@@ -88,52 +69,30 @@ fn cite() {
 }
 
 #[test]
-fn status() {
-    let f = fixture();
-    let o = f.lit(&["status"]);
-    assert!(o.status.success());
-    assert_json_snapshot!(f.json(&o), {
-        ".last_index" => "[time]",
-        ".indexer.recent[].queued_at" => "[time]",
-        ".indexer.recent[].started_at" => "[time]",
-        ".indexer.recent[].finished_at" => "[time]",
-        ".indexer.recent[].summary.elapsed_s" => "[secs]",
-    });
-}
-
-#[test]
 fn errors() {
-    let f = fixture();
+    let f = Fixture::new();
+    f.convert(&["--papers", "doe1999combloop"]);
     let mut all = serde_json::Map::new();
-    let mut run = |name: &str, args: &[&str], server: Option<&str>| {
-        let o = match server {
-            Some(s) => f.lit_at(s, args),
-            None => f.lit(args),
-        };
+    let mut run = |name: &str, args: &[&str]| {
+        let o = f.lit(args);
         let mut v = f.json(&o);
         v["_exit"] = o.status.code().unwrap().into();
         all.insert(name.into(), v);
     };
-    run("get_not_found", &["get", "nope"], None);
-    run("read_md_missing", &["read", "poe2025matrices"], None);
+    run("get_not_found", &["get", "nope"]);
+    run("read_md_missing", &["read", "roe1983cavity"]);
     run(
         "read_bad_pages",
         &["read", "doe1999combloop", "--pages", "99"],
-        None,
     );
-    run("cite_not_found", &["cite", "nope"], None);
+    run("cite_not_found", &["cite", "nope"]);
     run(
         "cite_bad_format",
         &["cite", "doe1999combloop", "--format", "x"],
-        None,
     );
-    run("search_empty_query", &["search", "  "], None);
-    run("similar_not_indexed", &["similar", "nope"], None);
     run(
-        "search_unreachable",
-        &["search", "x"],
-        Some("http://127.0.0.1:1"),
+        "convert_unknown_paper",
+        &["convert", "--ocr", "off", "--papers", "nope"],
     );
-    run("rerank_unavailable", &["search", "comb", "--rerank"], None);
-    assert_json_snapshot!(all);
+    assert_json_snapshot!(all, {".convert_unknown_paper.elapsed_s" => "[secs]"});
 }

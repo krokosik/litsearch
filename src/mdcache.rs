@@ -14,6 +14,12 @@ pub struct MdFrontmatter {
     /// Vault-relative.
     pub source_pdf: String,
     pub source_sha256: String,
+    /// Modification time (unix seconds) and size of the PDF when it was converted. Lets
+    /// `lit convert` skip an unchanged PDF without hashing it. Absent in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_mtime: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_size: Option<u64>,
     pub pages: usize,
     pub ocr_pages: Vec<u32>,
     /// Pages the extractor flagged for OCR that stayed without it (OCR off, or OCR failed).
@@ -86,18 +92,55 @@ pub fn needs_regen(path: &Path, pdf_sha: &str, retry_ocr: bool) -> bool {
     }
 }
 
+/// Identity of the PDF a markdown file was made from.
+#[derive(Debug, Clone, Copy)]
+pub struct Source<'a> {
+    /// Vault-relative path.
+    pub rel: &'a str,
+    pub sha256: &'a str,
+    pub mtime: i64,
+    pub size: u64,
+}
+
+/// Cheap freshness test: same extractor and same PDF mtime and size as recorded, and (with
+/// `retry_ocr`) nothing left to OCR. No hashing. `false` means "check the sha next".
+pub fn stamp_current(path: &Path, mtime: i64, size: u64, retry_ocr: bool) -> bool {
+    read_frontmatter(path).is_some_and(|fm| {
+        fm.extractor == extractor_id()
+            && fm.source_mtime == Some(mtime)
+            && fm.source_size == Some(size)
+            && !(retry_ocr && !fm.ocr_pending.is_empty())
+    })
+}
+
+/// Record a new mtime and size in an otherwise current file (the PDF was touched or copied
+/// but its bytes are the same), keeping the body.
+pub fn restamp(path: &Path, mtime: i64, size: u64) -> Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let (fm, body) = crate::vault::split_frontmatter(&text);
+    let mut fm: MdFrontmatter =
+        serde_yaml::from_str(fm.ok_or_else(|| anyhow!("{} has no frontmatter", path.display()))?)?;
+    fm.source_mtime = Some(mtime);
+    fm.source_size = Some(size);
+    atomic_write(
+        path,
+        &format!("---\n{}---\n{body}", serde_yaml::to_string(&fm)?),
+    )
+}
+
 /// Write the cache file for one paper. Returns the path.
 pub fn write(
     cfg: &Config,
     key: &str,
-    pdf_rel: &str,
-    pdf_sha: &str,
+    src: Source,
     ex: &Extraction,
 ) -> Result<(PathBuf, MdFrontmatter)> {
     let fm = MdFrontmatter {
         citekey: key.to_string(),
-        source_pdf: pdf_rel.to_string(),
-        source_sha256: pdf_sha.to_string(),
+        source_pdf: src.rel.to_string(),
+        source_sha256: src.sha256.to_string(),
+        source_mtime: Some(src.mtime),
+        source_size: Some(src.size),
         pages: ex.pages.len(),
         ocr_pages: ex.ocr_pages(),
         ocr_pending: ex.unresolved_ocr_pages.clone(),
@@ -135,7 +178,10 @@ pub fn parse_pages(text: &str) -> Vec<MdPage> {
 pub fn load_pages(cfg: &Config, key: &str) -> Result<(MdFrontmatter, Vec<MdPage>)> {
     let path = cfg.md_path(key);
     let text = std::fs::read_to_string(&path).map_err(|_| {
-        anyhow!("no markdown for `{key}` at {}; run `lit index --papers {key}` (needs the server/models for OCR)", path.display())
+        anyhow!(
+            "no markdown for `{key}` at {}; run `lit convert --papers {key}`",
+            path.display()
+        )
     })?;
     let (fm, _) = crate::vault::split_frontmatter(&text);
     let fm: MdFrontmatter =
@@ -284,12 +330,18 @@ mod tests {
         }
     }
 
+    fn src<'a>(rel: &'a str, sha: &'a str) -> Source<'a> {
+        Source {
+            rel,
+            sha256: sha,
+            mtime: 100,
+            size: 5,
+        }
+    }
+
     fn cfg(dir: &Path) -> Config {
         Config {
             vault: dir.to_path_buf(),
-            state_dir: dir.join("s"),
-            model_cache: dir.join("m"),
-            server: None,
         }
     }
 
@@ -297,7 +349,7 @@ mod tests {
     fn write_parse_roundtrip_and_regen() {
         let d = tempfile::tempdir().unwrap();
         let c = cfg(d.path());
-        let (path, fm) = write(&c, "k", "SYSTEM/BIBLIB/k/k.pdf", "abc", &ex()).unwrap();
+        let (path, fm) = write(&c, "k", src("SYSTEM/BIBLIB/k/k.pdf", "abc"), &ex()).unwrap();
         assert_eq!(fm.ocr_pages, vec![2]);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
@@ -311,6 +363,15 @@ mod tests {
         assert!(!needs_regen(&path, "abc", true));
         assert!(needs_regen(&path, "different", true));
         assert!(needs_regen(&c.md_path("missing"), "abc", false));
+        // stamp shortcut, and restamp keeps the body
+        assert!(stamp_current(&path, 100, 5, true));
+        assert!(!stamp_current(&path, 101, 5, true));
+        restamp(&path, 200, 6).unwrap();
+        assert!(stamp_current(&path, 200, 6, true));
+        assert_eq!(
+            parse_pages(&std::fs::read_to_string(&path).unwrap()).len(),
+            3
+        );
         // no temp files left behind
         let left: Vec<_> = std::fs::read_dir(c.md_dir())
             .unwrap()
@@ -334,7 +395,7 @@ mod tests {
     fn read_slices_and_truncates() {
         let d = tempfile::tempdir().unwrap();
         let c = cfg(d.path());
-        write(&c, "k", "p.pdf", "abc", &ex()).unwrap();
+        write(&c, "k", src("p.pdf", "abc"), &ex()).unwrap();
         let r = read(&c, "k", Some("2-3"), 10_000).unwrap();
         assert_eq!(r.pages_returned, "2-3");
         assert!(!r.truncated && r.next_pages.is_none());

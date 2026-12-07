@@ -1,4 +1,4 @@
-//! Commands that need only the synced vault: no server, no models.
+//! `get` and `read`: straight from the vault and the Markdown cache.
 
 use anyhow::Result;
 

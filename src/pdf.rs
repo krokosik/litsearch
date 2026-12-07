@@ -87,8 +87,7 @@ pub fn extract(bytes: &[u8], mode: OcrMode, normalize_text: bool) -> Result<Extr
     extract_with(bytes, mode, normalize_text, &ocr::ocr_pages)
 }
 
-/// Where OCR happens: `(pdf bytes, 1-based pages, force) -> pages`. The client passes a
-/// provider that forwards to the server's `/v1/ocr`.
+/// Where OCR happens: `(pdf bytes, 1-based pages, force) -> pages`.
 pub type OcrProvider<'a> =
     &'a dyn Fn(&[u8], &[u32], bool) -> Result<std::collections::BTreeMap<u32, ocr::OcrPage>>;
 

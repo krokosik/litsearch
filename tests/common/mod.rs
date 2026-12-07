@@ -1,18 +1,10 @@
-//! Shared helpers: the fixture vault copied to a temp dir, the in-process server with the
-//! hash embedder, and the `lit` binary pointed at it.
+//! Shared helpers: the fixture vault copied to a temp dir, and the `lit` binary pointed at it.
 #![allow(dead_code)]
 
-use litsearch::api::*;
-use litsearch::client::Client;
 use litsearch::config::Config;
-use litsearch::embed::{HashEmbedder, Reranker};
-use litsearch::pdf::OcrMode;
-use litsearch::server::{self, OcrFn, RerankLoader, ServerHandle, ServerOptions};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -33,97 +25,37 @@ pub fn fixture_vault() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault")
 }
 
-#[derive(Default)]
-pub struct Extra {
-    pub reranker: Option<RerankLoader>,
-    pub ocr_fn: Option<OcrFn>,
-    /// Extra `@key.md` notes written into `ZETA/PAPERS` before the server starts.
-    pub notes: Vec<(&'static str, String)>,
-}
-
 pub struct Fixture {
     pub dir: tempfile::TempDir,
-    pub rt: tokio::runtime::Runtime,
     pub cfg: Config,
-    pub handle: Option<ServerHandle>,
-    pub client: Client,
 }
 
 impl Fixture {
-    pub fn start(extra: Extra) -> Fixture {
+    pub fn new() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("vault");
         copy_dir(&fixture_vault(), &vault);
-        for (key, text) in &extra.notes {
-            std::fs::write(vault.join(format!("ZETA/PAPERS/@{key}.md")), text).unwrap();
-        }
         std::fs::create_dir_all(dir.path().join("home")).unwrap();
-        let cfg = Config {
-            vault,
-            state_dir: dir.path().join("state"),
-            model_cache: dir.path().join("models"),
-            server: None,
-        };
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let mut opts = ServerOptions::new(cfg.clone(), "127.0.0.1:0".parse().unwrap());
-        opts.watch = false;
-        opts.scan = false;
-        opts.ocr = OcrMode::Off;
-        opts.reranker = extra.reranker;
-        opts.ocr_fn = extra.ocr_fn;
-        let handle = rt
-            .block_on(server::start(opts, Arc::new(HashEmbedder::default())))
-            .unwrap();
-        let client = Client::new(format!("http://{}", handle.addr));
         Fixture {
             dir,
-            rt,
-            cfg,
-            handle: Some(handle),
-            client,
+            cfg: Config { vault },
         }
     }
 
-    pub fn url(&self) -> String {
-        format!("http://{}", self.handle.as_ref().unwrap().addr)
+    pub fn pdf(&self, key: &str) -> PathBuf {
+        self.cfg
+            .vault
+            .join(format!("SYSTEM/BIBLIB/{key}/{key}.pdf"))
     }
 
-    pub fn index(&self) -> JobInfo {
-        let r = self.client.index(&IndexRequest::default()).unwrap();
-        let t = Instant::now();
-        loop {
-            let st = self.client.index_status(Some(r.job_id)).unwrap();
-            if let Some(j) = st.job
-                && matches!(
-                    j.state,
-                    JobState::Done | JobState::Failed | JobState::Cancelled
-                )
-            {
-                assert_eq!(j.state, JobState::Done, "{j:?}");
-                return j;
-            }
-            assert!(t.elapsed() < Duration::from_secs(60), "index timed out");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    /// Run `lit --json --server <this server> <args>` with an empty HOME.
+    /// Run `lit --json <args>` with an empty HOME and no config file.
     pub fn lit(&self, args: &[&str]) -> Output {
-        self.lit_at(&self.url(), args)
-    }
-
-    pub fn lit_at(&self, server: &str, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_lit"))
             .arg("--json")
             .args(args)
             .env("HOME", self.dir.path().join("home"))
             .env("XDG_CONFIG_HOME", self.dir.path().join("home/.config"))
             .env("LIT_VAULT", &self.cfg.vault)
-            .env("LIT_SERVER", server)
             .output()
             .unwrap()
     }
@@ -139,40 +71,52 @@ impl Fixture {
             )
         })
     }
-}
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        if let Some(h) = self.handle.take() {
-            let _ = self.rt.block_on(h.shutdown());
-        }
+    /// `lit convert` with OCR off (independent of OCR models), asserting success.
+    pub fn convert(&self, extra: &[&str]) -> Value {
+        let mut args = vec!["convert", "--ocr", "off"];
+        args.extend_from_slice(extra);
+        let o = self.lit(&args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        self.json(&o)
     }
 }
 
-/// A reranker that scores each passage with `f` and counts how often it was built.
-pub struct FnReranker(pub Box<dyn Fn(&str) -> f32 + Send + Sync>);
-
-impl Reranker for FnReranker {
-    fn score(&self, _query: &str, docs: &[String]) -> anyhow::Result<Vec<f32>> {
-        Ok(docs.iter().map(|d| (self.0)(d)).collect())
+/// A one-page PDF holding only an image: no text layer, so the extractor flags it for OCR.
+pub fn scanned_pdf() -> Vec<u8> {
+    let mut out: Vec<u8> = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![];
+    let content = b"q 612 0 0 792 0 0 cm /Im0 Do Q";
+    let img = vec![200u8; 64];
+    let objs: Vec<Vec<u8>> = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</XObject<</Im0 5 0 R>>>>>>".to_vec(),
+        [format!("<</Length {}>>\nstream\n", content.len()).as_bytes(), content, b"\nendstream"].concat(),
+        [
+            b"<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceGray/BitsPerComponent 8/Length 64>>\nstream\n".as_slice(),
+            &img,
+            b"\nendstream",
+        ]
+        .concat(),
+    ];
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend(o);
+        out.extend(b"\nendobj\n");
     }
-}
-
-/// A note with no PDF, for filter tests.
-pub fn note(
-    key: &str,
-    title: &str,
-    year: u32,
-    tags: &[&str],
-    status: &str,
-    abstract_text: &str,
-) -> (&'static str, String) {
-    let tags: String = tags.iter().map(|t| format!("  - \"{t}\"\n")).collect();
-    let key_static: &'static str = Box::leak(key.to_string().into_boxed_str());
-    (
-        key_static,
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend(
         format!(
-            "---\nid: {key}\ntitle: \"{title}\"\nabstract: {abstract_text}\ntags:\n  - literature_note\n{tags}author:\n  - family: Doe\n    given: J.\nyear: \"{year}\"\nreading-status: \"{status}\"\n---\n\n# {title}\n\n## Notes\n\n## Key points\n"
-        ),
-    )
+            "trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
 }

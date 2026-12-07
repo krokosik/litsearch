@@ -1,0 +1,15 @@
+---
+source: tests/snapshots.rs
+expression: v
+---
+{
+  "elapsed_s": "[secs]",
+  "errors": [],
+  "md_current": 2,
+  "md_dir": "[TMP]/vault/.litsearch/md",
+  "md_written": 0,
+  "no_pdf": 1,
+  "ocr_pages": 0,
+  "scanned": 3,
+  "warnings": []
+}
