@@ -77,7 +77,7 @@ provider cannot be registered; `--device auto` falls back to CPU.
 ## Server
 
 ```
-lit serve --bind <ip:port> --vault <path> --state <dir> \
+lit serve --bind <ip:port> --vault <path> --state-dir <dir> \
           [--device auto|cuda|cpu] [--no-watch] [--no-scan] [--ocr auto|off|force]
 ```
 
