@@ -67,3 +67,15 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+# Client: small binary, no ORT. `panic = "abort"` is fine for a thin CLI.
+[profile.client]
+inherits = "release"
+opt-level = "s"
+panic = "abort"
+
+# CI/Nix checks: skip fat LTO and single-codegen-unit builds.
+[profile.ci]
+inherits = "release"
+lto = "off"
+codegen-units = 16

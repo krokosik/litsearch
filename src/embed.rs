@@ -111,7 +111,7 @@ mod fast {
         EmbeddingModel, ExecutionProviderDispatch, RerankInitOptions, RerankerModel, TextEmbedding,
         TextInitOptions, TextRerank,
     };
-    use ort::ep::{CUDA, ExecutionProvider};
+    use ort::ep::{ArenaExtendStrategy, CUDA, ExecutionProvider};
     use std::sync::Mutex;
 
     pub const MODEL_ID: &str = "BAAI/bge-m3";
@@ -123,7 +123,18 @@ mod fast {
             Device::Auto => CUDA::default().is_available().unwrap_or(false),
         };
         if want_cuda {
-            vec![CUDA::default().build()]
+            // SameAsRequested: the arena grows by what is asked for instead of doubling,
+            // which matters when the GPU is shared with other processes.
+            let ep = CUDA::default()
+                .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
+                .build();
+            // An explicit `--device cuda` must never fall back to CPU silently; `auto`
+            // keeps the lenient behaviour.
+            vec![if device == Device::Cuda {
+                ep.error_on_failure()
+            } else {
+                ep
+            }]
         } else {
             vec![]
         }
