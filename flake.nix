@@ -1,5 +1,5 @@
 {
-  description = "litsearch: literature search over an Obsidian vault";
+  description = "litsearch: read and convert papers in an Obsidian literature vault";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -14,32 +14,23 @@
     }:
     let
       system = "x86_64-linux";
-      inherit (nixpkgs) lib;
 
       mkSrc =
         craneLib:
-        lib.fileset.toSource {
+        nixpkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [
+          fileset = nixpkgs.lib.fileset.unions [
             (craneLib.fileset.commonCargoSources ./.)
             ./tests
           ];
         };
 
-      # Consumers add this overlay and get `litsearch-client` / `litsearch-server`, built
-      # against their own `onnxruntime` and `pdfium`. For CUDA, give the consumer's nixpkgs
-      # `config.cudaSupport = true` (so onnxruntime hits cache.nixos-cuda.org); never
-      # `.override { cudaSupport = true; }`.
+      # Consumers add this overlay and get `litsearch`, built against their own stock
+      # `onnxruntime` and `pdfium` (CPU; never `.override` them).
       overlay = final: _prev: {
-        litsearch-client = final.callPackage ./nix/package.nix {
+        litsearch = final.callPackage ./nix/package.nix {
           craneLib = crane.mkLib final;
           src = mkSrc (crane.mkLib final);
-          variant = "client";
-        };
-        litsearch-server = final.callPackage ./nix/package.nix {
-          craneLib = crane.mkLib final;
-          src = mkSrc (crane.mkLib final);
-          variant = "server";
         };
       };
 
@@ -48,41 +39,10 @@
         overlays = [ overlay ];
       };
 
-      # CUDA onnxruntime needs unfree CUDA redistributables. This separate import allows
-      # only free licences and the NVIDIA EULAs below, instead of all unfree packages. It
-      # must stay a plain `cudaSupport = true` nixpkgs instance: that gives the exact
-      # derivation hashes that https://cache.nixos-cuda.org builds.
-      cudaPkgs = import nixpkgs {
-        inherit system;
-        overlays = [ overlay ];
-        config = {
-          cudaSupport = true;
-          allowUnfreePredicate =
-            pkg:
-            let
-              licenses = lib.toList (pkg.meta.license or [ ]);
-            in
-            # `all` holds for an empty list, so require licence metadata.
-            licenses != [ ]
-            && lib.all (
-              license:
-              license.free or false
-              || lib.elem (license.shortName or "") [
-                "CUDA EULA"
-                "cuDNN EULA"
-                "cuSPARSELt EULA"
-                "cuTENSOR EULA"
-                "NCCL EULA"
-                "TensorRT EULA"
-              ]
-            ) licenses;
-        };
-      };
-
       craneLib = crane.mkLib pkgs;
       src = mkSrc craneLib;
 
-      serverArgs = {
+      commonArgs = {
         inherit src;
         strictDeps = true;
         pname = "litsearch";
@@ -90,17 +50,10 @@
           pkgs.pkg-config
           pkgs.cmake
         ];
-        cargoExtraArgs = "--no-default-features --features server";
-        # Cheaper than the release profile (no fat LTO, 16 codegen units).
-        CARGO_PROFILE = "ci";
       };
-      clientArgs = serverArgs // {
-        cargoExtraArgs = "--no-default-features --features client";
-      };
+      cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
-      ciServerDeps = craneLib.buildDepsOnly serverArgs;
-      ciClientDeps = craneLib.buildDepsOnly clientArgs;
-
+      # The OCR code path loads these at runtime; the tests only need them present.
       testEnv = {
         ORT_DYLIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
         PDFIUM_LIB_PATH = "${pkgs.pdfium}/lib";
@@ -111,36 +64,28 @@
       overlays.default = overlay;
 
       packages.${system} = {
-        client = pkgs.litsearch-client;
-        server = pkgs.litsearch-server;
-        server-cuda = cudaPkgs.litsearch-server;
-        default = self.packages.${system}.server;
+        litsearch = pkgs.litsearch;
+        default = self.packages.${system}.litsearch;
 
         # The agent skill, in the shape of nunix.agentSkills.sources (a skill directory).
         skill = pkgs.runCommand "litsearch-skill" { } "cp -r ${./skill} $out";
       };
 
-      # Alias of `packages.skill` kept for existing consumers.
-      skills = self.packages.${system}.skill;
-
       checks.${system} = {
-        # Unit and integration tests with the deterministic hash embedder; no network.
-        tests = craneLib.cargoTest (
-          serverArgs // testEnv // { cargoArtifacts = ciServerDeps; }
-        );
-        client-tests = craneLib.cargoTest (
-          clientArgs // { cargoArtifacts = ciClientDeps; INSTA_UPDATE = "no"; }
-        );
+        tests = craneLib.cargoTest (commonArgs // testEnv // { inherit cargoArtifacts; });
         clippy = craneLib.cargoClippy (
-          serverArgs
+          commonArgs
           // testEnv
           // {
-            cargoArtifacts = ciServerDeps;
+            inherit cargoArtifacts;
             cargoClippyExtraArgs = "--all-targets -- -D warnings";
           }
         );
-        fmt = craneLib.cargoFmt { inherit src; pname = "litsearch"; };
-        inherit (self.packages.${system}) client server;
+        fmt = craneLib.cargoFmt {
+          inherit src;
+          pname = "litsearch";
+        };
+        inherit (self.packages.${system}) litsearch;
       };
 
       devShells.${system}.default = pkgs.mkShell {
@@ -157,9 +102,6 @@
         ];
         PDFIUM_LIB_PATH = "${pkgs.pdfium}/lib";
         ORT_DYLIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
-        shellHook = ''
-          export FASTEMBED_CACHE_DIR="''${FASTEMBED_CACHE_DIR:-$HOME/.cache/lit/models}"
-        '';
       };
     };
 }
