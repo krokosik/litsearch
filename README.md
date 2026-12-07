@@ -98,7 +98,7 @@ GPU memory (env vars in brackets):
 - Expected VRAM: embedder only about 3 GiB at most; while reranking about 6 GiB at most (two
   sessions at their cap, plus context); back to the embedder-only level after the idle timeout.
 
-- Logs go to stderr via `tracing` (`RUST_LOG`, default `info`).
+- Logs go to stderr via `tracing` (`RUST_LOG`, default `info,ort=warn,lopdf=error`).
 - **No authentication.** Bind to the Tailscale IP only and restrict callers with systemd
   `IPAddressAllow=`. Anyone who can reach the port can search, trigger indexing and run OCR.
 - Startup runs an incremental scan (skip with `--no-scan`). The watcher (`notify`, debounced)
