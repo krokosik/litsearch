@@ -29,12 +29,50 @@ maintenance.
 
 ## Nix
 
-`nix build .#client` (about 48 MiB closure), `.#server` (CPU onnxruntime, about 412 MiB) and
-`.#server-cuda` (CUDA onnxruntime; built from source, so build it on the GPU host). `nix flake check`
-runs the tests with the deterministic embedder. `skills` is the `skill/` directory for agent
-skill managers. onnxruntime from nixpkgs pulls in openvino (about 220 MiB), so the CUDA variant is built
-without it (`openvinoSupport = false`). Doing the same for `.#server` would mean building
-onnxruntime locally, which takes a couple of hours, so it is left as an option in `flake.nix`.
+Outputs (x86_64-linux):
+
+| Output | What | Closure (approx.) |
+| --- | --- | --- |
+| `.#client` | thin CLI, no ORT/PDFium, size-optimised `client` profile | 48 MiB |
+| `.#server` (default) | `lit serve` with stock nixpkgs onnxruntime (CPU) | 412 MiB |
+| `.#server-cuda` | same, with CUDA onnxruntime from a `cudaSupport = true` nixpkgs | about 6 GiB |
+| `.#skill` | the `skill/` directory for agent skill managers (`skills` is an alias) | tiny |
+
+`nix flake check` runs the tests (with the deterministic embedder), clippy (`-D warnings`) and rustfmt.
+
+### Use as an overlay
+
+```nix
+inputs.litsearch.url = "github:krokosik/litsearch";
+inputs.litsearch.inputs.nixpkgs.follows = "nixpkgs";
+# ...
+nixpkgs.overlays = [ inputs.litsearch.overlays.default ];
+# then: pkgs.litsearch-client, pkgs.litsearch-server
+```
+
+The overlay builds against the consumer's own `onnxruntime` and `pdfium`.
+
+### CUDA
+
+`.#server-cuda` is `litsearch-server` from a nixpkgs instance with `config.cudaSupport = true`, so
+onnxruntime comes pre-built from the nixpkgs CUDA cache instead of compiling for hours. Add the cache
+to the consumer's Nix config (the `extra-` forms keep cache.nixos.org):
+
+```
+extra-substituters = https://cache.nixos-cuda.org
+extra-trusted-public-keys = cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=
+```
+
+The flake itself sets no `nixConfig`. Never write `onnxruntime.override { cudaSupport = true; }` (or
+override other onnxruntime inputs): that gives a derivation hash that no cache has, and triggers a
+local multi-hour build. The cached CUDA onnxruntime closure is large (about 6 GiB: TensorRT, cuDNN,
+cuBLAS, openvino); it cannot be slimmed without a cache miss. The CUDA packages are unfree, so the
+consumer must allow the CUDA/cuDNN/cuSPARSELt/cuTENSOR/NCCL/TensorRT EULA licences (see `cudaPkgs` in
+`flake.nix` for a scoped predicate).
+
+At runtime the CUDA provider needs `libcuda.so.1` from the driver (on NixOS,
+`LD_LIBRARY_PATH=/run/opengl-driver/lib`). With `--device cuda` the server fails to start if the CUDA
+provider cannot be registered; `--device auto` falls back to CPU.
 
 ## Server
 
