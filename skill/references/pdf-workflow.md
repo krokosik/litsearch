@@ -1,7 +1,7 @@
 # PDF workflow
 
-Use this for any PDF: downloads, attachments, datasheets, theses, or a library paper where
-you need more than the search hit. Creating, editing, merging, splitting or form-filling
+Use this for any PDF: downloads, attachments, datasheets, theses. For a paper in the library,
+use `lit read <key>` (and `lit convert --papers <key>` if its Markdown is missing) instead. Creating, editing, merging, splitting or form-filling
 PDFs is out of scope; use the pdf skill for that.
 
 ## Steps
@@ -12,8 +12,8 @@ PDFs is out of scope; use the pdf skill for that.
    ```
    It prints (JSON with `--json` or when piped) `pages`, `kind`, `text_pages`, `chars`,
    `pages_needing_ocr`, `ocr_reasons`, `ocr_available` and `title` (null if absent). The path
-   can also be a URL. `ocr_available` is true only for builds that can OCR in-process (the
-   server build); on a client, OCR pages go to the server.
+   can also be a URL. `ocr_available` is true when this build can OCR (it runs locally on the
+   CPU).
 2. **Convert once.** Convert with `lit pdf`, then work from the Markdown, not the binary:
    ```sh
    lit pdf ~/Downloads/datasheet.pdf
@@ -64,9 +64,10 @@ garbled, say that and quote only what is legible.
 lit pdf info ~/Downloads/thesis.pdf                 # 2 of 180 pages need OCR
 lit pdf ~/Downloads/thesis.pdf
 ```
-If the summary's `ocr_pending` is not empty, OCR was not possible (no server configured, or
-the server is unreachable). Say that the listed pages still have only their native text, and
-rerun later. For OCR'd pages, check the numbers against the image.
+If the summary's `ocr_pending` is not empty, those pages were not OCR'd (`--ocr off`, a build
+without OCR, or an OCR failure; see `warnings`). Say that the listed pages still have only
+their native text, and rerun with OCR on. For OCR'd pages, check the numbers against the
+image. The first OCR run downloads the models, then runs a few seconds per page on the CPU.
 
 **Summarise a long paper without the library**
 ```sh

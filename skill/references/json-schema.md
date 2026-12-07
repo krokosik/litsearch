@@ -1,25 +1,8 @@
 # JSON output reference
 
-Output is JSON when stdout is not a terminal, or with `--json`. `lit status` and `lit index`
+Output is JSON when stdout is not a terminal, or with `--json`. `lit status` and `lit convert`
 always print JSON. Field names below come from `src/api.rs`, `src/mdcache.rs` and
 `src/pdf.rs`. Optional fields are `null`, not omitted, unless noted.
-
-## `lit search` and `lit similar`: array of hits
-
-Each element is a `Hit`:
-
-| field | type | notes |
-|---|---|---|
-| `citekey` | string | short key, e.g. `smith2021` |
-| `title` | string | |
-| `authors` | string[] | |
-| `year` | int or null | |
-| `score` | float | RRF-merged score; higher is better |
-| `source` | string | `pdf`, `ocr`, `abstract` or `notes` |
-| `pages` | string or null | `"3"` or `"3-4"`; null for abstract/notes hits |
-| `passage` | string | matched text |
-| `note_path` | string | vault-relative, e.g. `ZETA/PAPERS/@smith2021.md` |
-| `wikilink` | string | `[[@smith2021]]` |
 
 ## `lit get <key>`
 
@@ -67,7 +50,7 @@ file (or to stdout with `--stdout`, in which case the summary goes to stderr):
 | `cached` | bool | true when a cache hit was used |
 | `pages` | int | page count |
 | `ocr_pages` | int[] | pages that were OCR'd |
-| `ocr_pending` | int[] | pages that still need OCR (server unreachable or OCR off) |
+| `ocr_pending` | int[] | pages that still need OCR (OCR off, no OCR in the build, or OCR failed) |
 | `warnings` | string[] | includes an `ocr_pending` warning |
 | `norm` | object | normalisation counts; absent for cache hits |
 
@@ -84,7 +67,7 @@ always holds the whole document.
 | `pages_needing_ocr` | int[] |
 | `ocr_reasons` | array of `[page, [reason, ...]]` |
 | `title` | string or null |
-| `ocr_available` | bool (this binary can OCR in-process) |
+| `ocr_available` | bool (this binary can OCR, locally on the CPU) |
 
 ## `lit cite <key>`
 
@@ -92,33 +75,53 @@ always holds the whole document.
 `[[@key]]`. `--format json` prints `{key, entry_type, fields}`, where `fields` maps BibTeX
 field names (`author`, `title`, `year`, `doi`, ...) to strings.
 
-## `lit status`
+## `lit status [--deep]`
 
-`StatusResponse`: `server_version`, `api_version`, `vault`, `state_dir`, `model`, `device`,
-`ocr_available`, `notes`, `md_files`, `papers_indexed`, `passages`, `ocr_pages` (int, a count),
-`stale_md` (string[] of citekeys), `last_index` (string or null), `vector_rows`,
-`vector_tombstones`, `vector_file_bytes`, `generation`, `watcher` (bool), and `indexer`
-(`running`, `pending`, `job`, `recent`; each job has `id`, `state` (`queued`, `running`, `done`,
-`failed`, `cancelled`), `sources`, `full`,
-`papers`, `queued_at`, `started_at`, `finished_at`, `summary`, `error`).
+Always JSON. Reads no PDF unless `--deep` (then every PDF is hashed).
 
-## `lit index`
+| field | type | notes |
+|---|---|---|
+| `vault`, `md_dir` | string | absolute paths; `md_dir` is `<vault>/.litsearch/md` |
+| `ocr_available` | bool | |
+| `notes` | int | paper notes in `ZETA/PAPERS` |
+| `with_pdf` | int | notes whose PDF resolves |
+| `md_files` | int | Markdown files in `md_dir` |
+| `ocr_pages` | int | OCR'd pages over all files |
+| `ocr_pending_pages` | int | flagged pages still on native text, over all files |
+| `missing_md` | string[] | citekeys with a PDF and no Markdown |
+| `stale_md` | `{citekey, reason}`[] | `reason`: `extractor` (older version), `ocr_pending` (retry OCR), `pdf_changed` |
+| `unverified_md` | int | files from an older version without a PDF stamp; `convert` or `--deep` settles them |
+| `orphan_md` | string[] | Markdown files whose paper note is gone |
+| `deep` | bool | |
 
-Without `--wait`: `{"job_id": int, "coalesced": bool}`. `coalesced` is true when the request
-merged into a job already queued. With `--wait`, it prints the finished job object (`state`
-is `done`, `failed` or `cancelled`) and exits 1 when the job failed. `summary` has `scanned`,
-`added`, `updated`, `unchanged`, `removed`, `md_written`, `md_reused`, `passages_added`,
-`ocr_pages`, `warnings`, `errors` and `elapsed_s`.
+## `lit convert [--papers a,b] [--full] [--ocr auto|off|force]`
+
+Writes `.litsearch/md/<key>.md` (creating the directory) and prints a JSON summary on stdout;
+progress lines go to stderr. `--full` converts again even when current; `--ocr force` OCRs
+every page and implies `--full`. An unchanged PDF is skipped by mtime and size, without
+hashing. Exit 1 when any paper failed (the summary is still printed).
+
+| field | type | notes |
+|---|---|---|
+| `scanned` | int | notes considered |
+| `no_pdf` | int | notes without a PDF |
+| `md_written` | int | converted this run |
+| `md_current` | int | skipped, already current |
+| `ocr_pages` | int | pages OCR'd in files written this run |
+| `md_dir` | string | |
+| `warnings` | string[] | e.g. flagged pages left without OCR |
+| `errors` | string[] | `"<key>: <message>"`, including `no paper note` for an unknown key |
+| `elapsed_s` | float | |
 
 ## Errors
 
-Errors print to stdout as JSON, and a short message goes to stderr when not piped.
+Errors print to stdout as JSON, and a short message goes to stderr when not piped. The exit
+code is 1.
 
-| `error` | exit | fields | meaning and action |
-|---|---|---|---|
-| `server_unreachable` | 3 | `server` (URL or null), `detail`, `hint` | Server is down or no `LIT_SERVER` is set. Use only `read`, `get`, `cite` and `pdf` (text). |
-| `md_missing` | 1 | `citekey`, `hint` | No cached Markdown. Run `lit index --papers <key>`. |
-| `not_found` | 1 | `message` | `lit get`: no note for the key. Check the key with `lit search`. |
-| `<code>` from the server | 1 | `status`, `message` | Server returned an error. `error` holds the server's code, e.g. `bad_request` (400, empty query), `not_indexed` (404, `similar` on an unindexed key), `rerank_unavailable` (501). |
-| `http_error` | 1 | `status`, `message` | Server error without the JSON body. |
-| `error` | 1 | `message` | Anything else: bad page spec (`no pages in `99` (document has 3)`), unknown `--format`, `cite` key missing from `refs.bib`, unreadable PDF path. |
+| `error` | fields | meaning and action |
+|---|---|---|
+| `md_missing` | `citekey`, `hint` | No Markdown for the paper. Run `lit convert --papers <key>`. |
+| `not_found` | `message` | `lit get`: no note for the key. Check the key with `rg -l`. |
+| `error` | `message` | Anything else: bad page spec (`no pages in `99` (document has 3)`), unknown `--format`, `cite` key missing from `refs.bib`, unreadable PDF path, no vault configured. |
+
+`lit convert` prints its own summary (with `errors`) instead of an error object.
