@@ -33,7 +33,7 @@ ocr = ["pdf-inspector/ocr"]
 
 [dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 pdf-inspector = "1.27.2"
 regex = "1"

@@ -32,12 +32,21 @@ pub type OcrFn = Arc<
         + Sync,
 >;
 
-/// Lazily loaded, cached reranker. The first caller loads it while holding the lock, so
-/// concurrent first requests wait instead of loading the model twice. A failed load is not
-/// cached (the next request retries).
+/// Lazily loaded, cached reranker that can be unloaded again.
+///
+/// The first caller loads it while holding the lock, so concurrent first requests wait
+/// instead of loading the model twice. A failed load is not cached (the next request
+/// retries). [`unload_if_idle`](Self::unload_if_idle) and [`invalidate`](Self::invalidate)
+/// drop the cached `Arc`; the session (and its GPU memory) is freed once the last in-flight
+/// request holding a clone has finished.
 pub struct LazyReranker {
     loader: RerankLoader,
-    cell: std::sync::Mutex<Option<Arc<dyn Reranker>>>,
+    cell: std::sync::Mutex<Option<Loaded>>,
+}
+
+struct Loaded {
+    reranker: Arc<dyn Reranker>,
+    last_used: Instant,
 }
 
 impl LazyReranker {
@@ -52,17 +61,60 @@ impl LazyReranker {
             .cell
             .lock()
             .map_err(|_| anyhow::anyhow!("reranker lock poisoned"))?;
-        if let Some(r) = g.as_ref() {
-            return Ok(r.clone());
+        if let Some(l) = g.as_mut() {
+            l.last_used = Instant::now();
+            return Ok(l.reranker.clone());
         }
         let t = Instant::now();
-        let r = (self.loader)()?;
+        let reranker = (self.loader)()?;
         tracing::info!(ms = t.elapsed().as_millis() as u64, "reranker loaded");
-        *g = Some(r.clone());
-        Ok(r)
+        *g = Some(Loaded {
+            reranker: reranker.clone(),
+            last_used: Instant::now(),
+        });
+        Ok(reranker)
     }
     pub fn is_loaded(&self) -> bool {
         self.cell.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+    /// Restart the idle clock; call when a request that used [`get`](Self::get) is done.
+    pub fn touch(&self) {
+        if let Ok(mut g) = self.cell.lock()
+            && let Some(l) = g.as_mut()
+        {
+            l.last_used = Instant::now();
+        }
+    }
+    /// Drop `failed` from the cache after an error so the next request reloads a fresh
+    /// session. A newer reranker that already replaced it is left alone.
+    pub fn invalidate(&self, failed: &Arc<dyn Reranker>) {
+        let taken = match self.cell.lock() {
+            Ok(mut g) if g.as_ref().is_some_and(|l| Arc::ptr_eq(&l.reranker, failed)) => g.take(),
+            _ => None,
+        };
+        if taken.is_some() {
+            tracing::warn!("reranker unloaded after an error; it reloads on the next rerank");
+        }
+    }
+    /// Unload when nobody has used it for `idle` and no request is running. Never blocks on a
+    /// load in progress. Returns whether it unloaded.
+    pub fn unload_if_idle(&self, idle: Duration) -> bool {
+        let taken = {
+            let Ok(mut g) = self.cell.try_lock() else {
+                return false;
+            };
+            // `get` clones under this lock, so a count of 1 means no request holds it.
+            let due = g.as_ref().is_some_and(|l| {
+                l.last_used.elapsed() >= idle && Arc::strong_count(&l.reranker) == 1
+            });
+            if due { g.take() } else { None }
+        };
+        let unloaded = taken.is_some();
+        drop(taken);
+        if unloaded {
+            tracing::info!(idle_s = idle.as_secs(), "reranker unloaded (idle)");
+        }
+        unloaded
     }
 }
 
@@ -80,6 +132,8 @@ pub struct ServerOptions {
     pub ocr: OcrMode,
     /// How to build the reranker for `rerank` searches; `None` answers them with 501.
     pub reranker: Option<RerankLoader>,
+    /// Unload the reranker after this long without a rerank request; zero keeps it loaded.
+    pub rerank_idle: Duration,
     /// Override the in-process OCR used by `/v1/ocr` (tests).
     pub ocr_fn: Option<OcrFn>,
 }
@@ -95,6 +149,7 @@ impl ServerOptions {
             debounce: Duration::from_millis(1500),
             ocr: OcrMode::Auto,
             reranker: None,
+            rerank_idle: Duration::ZERO,
             ocr_fn: None,
         }
     }
@@ -155,6 +210,7 @@ pub async fn start(opts: ServerOptions, embedder: Arc<dyn Embedder>) -> Result<S
         debounce,
         ocr,
         reranker,
+        rerank_idle,
         ocr_fn,
     } = opts;
 
@@ -192,6 +248,25 @@ pub async fn start(opts: ServerOptions, embedder: Arc<dyn Embedder>) -> Result<S
         reranker: reranker.map(LazyReranker::new),
         ocr_fn,
     });
+
+    if !rerank_idle.is_zero() && state.reranker.is_some() {
+        // Holds only a weak reference, so it ends once the state is gone.
+        let weak = Arc::downgrade(&state);
+        let tick = (rerank_idle / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(tick).await;
+                let Some(s) = weak.upgrade() else { break };
+                // Dropping a session frees GPU memory synchronously; keep that off the executor.
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Some(r) = &s.reranker {
+                        r.unload_if_idle(rerank_idle);
+                    }
+                })
+                .await;
+            }
+        });
+    }
 
     let publish: indexer::Publish = {
         let state = state.clone();
@@ -263,4 +338,56 @@ pub async fn run(opts: ServerOptions, embedder: Arc<dyn Embedder>) -> Result<()>
         _ = int.recv() => tracing::info!("SIGINT received"),
     }
     handle.shutdown().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct Fixed;
+    impl Reranker for Fixed {
+        fn score(&self, _q: &str, docs: &[String]) -> Result<Vec<f32>> {
+            Ok(vec![0.0; docs.len()])
+        }
+    }
+
+    fn lazy() -> (LazyReranker, Arc<AtomicUsize>) {
+        let loads = Arc::new(AtomicUsize::new(0));
+        let l = loads.clone();
+        let lr = LazyReranker::new(Box::new(move || {
+            l.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(Fixed) as Arc<dyn Reranker>)
+        }));
+        (lr, loads)
+    }
+
+    #[test]
+    fn loads_once_and_unloads_when_idle() {
+        let (lr, loads) = lazy();
+        let r = lr.get().unwrap();
+        lr.get().unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        // In use: not unloaded even though the timeout is zero.
+        assert!(!lr.unload_if_idle(Duration::ZERO));
+        drop(r);
+        assert!(!lr.unload_if_idle(Duration::from_secs(3600)));
+        assert!(lr.unload_if_idle(Duration::ZERO));
+        assert!(!lr.is_loaded());
+        lr.get().unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn invalidate_drops_only_the_failed_instance() {
+        let (lr, loads) = lazy();
+        let old = lr.get().unwrap();
+        lr.invalidate(&old);
+        assert!(!lr.is_loaded());
+        let new = lr.get().unwrap();
+        lr.invalidate(&old); // stale: must not evict the fresh one
+        assert!(lr.is_loaded());
+        drop(new);
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+    }
 }

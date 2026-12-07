@@ -54,6 +54,16 @@ struct ModelArgs {
     /// Embedding batch size
     #[arg(long, default_value_t = 16)]
     batch: usize,
+    /// Reranker batch size (query/passage pairs per GPU run); attention memory scales with it
+    #[arg(long, default_value_t = 8, env = "LIT_RERANK_BATCH")]
+    rerank_batch: usize,
+    /// CUDA memory cap in MiB for each model session, weights included (0 = unlimited)
+    #[arg(
+        long,
+        default_value_t = litsearch::embed::DEFAULT_GPU_MEM_MIB,
+        env = "LIT_GPU_MEM_LIMIT_MIB"
+    )]
+    gpu_mem_limit_mib: usize,
     /// Embedder: bge-m3 (fastembed) or hash (deterministic, for tests)
     #[arg(long, default_value = "bge-m3")]
     embedder: String,
@@ -79,6 +89,9 @@ enum Cmd {
         /// Watcher debounce in milliseconds
         #[arg(long, default_value_t = 1500, hide = true)]
         debounce_ms: u64,
+        /// Unload the reranker after this many idle seconds, freeing its GPU memory (0 = never)
+        #[arg(long, default_value_t = 600, env = "LIT_RERANK_IDLE_SECS")]
+        rerank_idle_secs: u64,
         #[command(flatten)]
         model: ModelArgs,
     },
@@ -314,9 +327,19 @@ fn run(cli: Cli, json_out: bool) -> Result<(), Failure> {
             no_scan,
             debounce_ms,
             ocr,
+            rerank_idle_secs,
             model,
         } => {
-            cmd_serve(&cli, *bind, *no_watch, *no_scan, *debounce_ms, *ocr, model)?;
+            cmd_serve(
+                &cli,
+                *bind,
+                *no_watch,
+                *no_scan,
+                *debounce_ms,
+                *ocr,
+                *rerank_idle_secs,
+                model,
+            )?;
         }
         Cmd::Index {
             full,
@@ -527,7 +550,7 @@ fn make_embedder(
     match m.embedder.as_str() {
         "hash" => Ok((std::sync::Arc::new(HashEmbedder::default()), "cpu".into())),
         "bge-m3" => Ok((
-            std::sync::Arc::new(FastEmbedder::new(m.device, m.batch)?),
+            std::sync::Arc::new(FastEmbedder::new(m.device, m.batch, m.gpu_mem_limit_mib)?),
             device_label(m.device).into(),
         )),
         o => bail!("unknown embedder `{o}`"),
@@ -564,6 +587,7 @@ fn cmd_index_local(
 }
 
 #[cfg(feature = "server")]
+#[allow(clippy::too_many_arguments)]
 fn cmd_serve(
     cli: &Cli,
     bind: std::net::SocketAddr,
@@ -571,6 +595,7 @@ fn cmd_serve(
     no_scan: bool,
     debounce_ms: u64,
     ocr: OcrMode,
+    rerank_idle_secs: u64,
     model: &ModelArgs,
 ) -> Result<()> {
     // Under systemd the journal adds timestamps itself.
@@ -597,13 +622,14 @@ fn cmd_serve(
     opts.scan = !no_scan;
     opts.device = device;
     opts.ocr = ocr;
-    let (rr_device, rr_batch) = (model.device, model.batch);
+    let (rr_device, rr_batch, rr_mem) = (model.device, model.rerank_batch, model.gpu_mem_limit_mib);
     opts.reranker = Some(Box::new(move || {
-        Ok(
-            std::sync::Arc::new(litsearch::embed::FastReranker::new(rr_device, rr_batch)?)
-                as std::sync::Arc<dyn litsearch::embed::Reranker>,
-        )
+        Ok(std::sync::Arc::new(litsearch::embed::FastReranker::new(
+            rr_device, rr_batch, rr_mem,
+        )?)
+            as std::sync::Arc<dyn litsearch::embed::Reranker>)
     }));
+    opts.rerank_idle = std::time::Duration::from_secs(rerank_idle_secs);
     opts.debounce = std::time::Duration::from_millis(debounce_ms);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

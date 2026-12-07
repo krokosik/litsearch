@@ -102,7 +102,7 @@ impl std::str::FromStr for Device {
 }
 
 #[cfg(feature = "server")]
-pub use fast::{FastEmbedder, FastReranker, device_label};
+pub use fast::{DEFAULT_GPU_MEM_MIB, FastEmbedder, FastReranker, device_label};
 
 #[cfg(feature = "server")]
 mod fast {
@@ -116,18 +116,37 @@ mod fast {
 
     pub const MODEL_ID: &str = "BAAI/bge-m3";
 
-    fn providers(device: Device) -> Vec<ExecutionProviderDispatch> {
+    /// Default per-session CUDA arena cap (MiB); see [`providers`].
+    pub const DEFAULT_GPU_MEM_MIB: usize = 3072;
+    /// Tokens per passage fed to either model. Attention memory grows with its square.
+    pub const MAX_TOKENS: usize = 512;
+
+    /// CUDA provider for one ONNX session.
+    ///
+    /// Memory budget: ORT's CUDA EP allocates the weights (initializers) through the same
+    /// arena as the activations, so `gpu_mem_limit` caps weights + activations + workspace of
+    /// this one session, not just scratch space. Both XLM-R-large models hold about 2.1 GiB of
+    /// fp32 weights, so the default of 3 GiB leaves roughly 0.9 GiB for activations (embedder
+    /// at batch 16 and reranker at batch 8 both stay well below that at 512 tokens). The limit
+    /// applies per session, so with both models loaded the arenas can reach twice the limit,
+    /// plus about 0.3-0.5 GiB of CUDA context, cuBLAS and cuDNN handles per process.
+    /// `mem_limit_mib == 0` removes the cap. Going over the cap makes the run fail with a clean
+    /// allocation error instead of taking memory from other GPU users.
+    ///
+    /// `SameAsRequested` makes the arena grow by what is asked for instead of doubling.
+    fn providers(device: Device, mem_limit_mib: usize) -> Vec<ExecutionProviderDispatch> {
         let want_cuda = match device {
             Device::Cpu => false,
             Device::Cuda => true,
             Device::Auto => CUDA::default().is_available().unwrap_or(false),
         };
         if want_cuda {
-            // SameAsRequested: the arena grows by what is asked for instead of doubling,
-            // which matters when the GPU is shared with other processes.
-            let ep = CUDA::default()
-                .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
-                .build();
+            let mut ep =
+                CUDA::default().with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested);
+            if mem_limit_mib > 0 {
+                ep = ep.with_memory_limit(mem_limit_mib.saturating_mul(1024 * 1024));
+            }
+            let ep = ep.build();
             // An explicit `--device cuda` must never fall back to CPU silently; `auto`
             // keeps the lenient behaviour.
             vec![if device == Device::Cuda {
@@ -142,7 +161,7 @@ mod fast {
 
     /// The device that will really be used: `cuda` or `cpu` (resolves `auto`).
     pub fn device_label(device: Device) -> &'static str {
-        if providers(device).is_empty() {
+        if providers(device, 0).is_empty() {
             "cpu"
         } else {
             "cuda"
@@ -156,10 +175,12 @@ mod fast {
     }
 
     impl FastEmbedder {
-        pub fn new(device: Device, batch: usize) -> Result<Self> {
+        /// `gpu_mem_mib` caps this session's CUDA arena (0 = unlimited).
+        pub fn new(device: Device, batch: usize, gpu_mem_mib: usize) -> Result<Self> {
             let opts = TextInitOptions::new(EmbeddingModel::BGEM3)
                 .with_show_download_progress(true)
-                .with_execution_providers(providers(device));
+                .with_max_length(MAX_TOKENS)
+                .with_execution_providers(providers(device, gpu_mem_mib));
             let inner = TextEmbedding::try_new(opts)?;
             Ok(FastEmbedder {
                 inner: Mutex::new(inner),
@@ -194,10 +215,14 @@ mod fast {
     }
 
     impl FastReranker {
-        pub fn new(device: Device, batch: usize) -> Result<Self> {
+        /// `batch` is the number of (query, passage) pairs per ONNX run: the unfused attention
+        /// node needs `batch * 16 heads * len^2 * 4` bytes, so keep it small. `gpu_mem_mib`
+        /// caps this session's CUDA arena (0 = unlimited).
+        pub fn new(device: Device, batch: usize, gpu_mem_mib: usize) -> Result<Self> {
             let opts = RerankInitOptions::new(RerankerModel::BGERerankerV2M3)
                 .with_show_download_progress(true)
-                .with_execution_providers(providers(device));
+                .with_max_length(MAX_TOKENS)
+                .with_execution_providers(providers(device, gpu_mem_mib));
             Ok(FastReranker {
                 inner: Mutex::new(TextRerank::try_new(opts)?),
                 batch: batch.max(1),

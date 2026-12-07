@@ -78,8 +78,25 @@ provider cannot be registered; `--device auto` falls back to CPU.
 
 ```
 lit serve --bind <ip:port> --vault <path> --state-dir <dir> \
-          [--device auto|cuda|cpu] [--no-watch] [--no-scan] [--ocr auto|off|force]
+          [--device auto|cuda|cpu] [--no-watch] [--no-scan] [--ocr auto|off|force] \
+          [--gpu-mem-limit-mib 3072] [--rerank-batch 8] [--rerank-idle-secs 600]
 ```
+
+GPU memory (env vars in brackets):
+
+- `--gpu-mem-limit-mib` [`LIT_GPU_MEM_LIMIT_MIB`], default 3072, 0 = unlimited. Caps the CUDA
+  arena of each model session. ORT allocates the weights from the same arena (about 2.1 GiB of
+  fp32 for each of bge-m3 and bge-reranker-v2-m3), so the default leaves about 0.9 GiB for
+  activations. An overrun fails that request with an allocation error instead of taking memory
+  from other GPU users. Add about 0.4 GiB of CUDA context per process.
+- `--rerank-batch` [`LIT_RERANK_BATCH`], default 8. Query/passage pairs per reranker run; the
+  attention buffer is `batch x 16 heads x 512^2 x 4` bytes (134 MB at 8). Passages are cut to
+  512 tokens for both models.
+- `--rerank-idle-secs` [`LIT_RERANK_IDLE_SECS`], default 600, 0 = never. The reranker loads on
+  the first `--rerank` search and is dropped after this much idle time, which frees its arena
+  (the next rerank reloads it, a few seconds). A failed rerank also drops it.
+- Expected VRAM: embedder only about 3 GiB at most; while reranking about 6 GiB at most (two
+  sessions at their cap, plus context); back to the embedder-only level after the idle timeout.
 
 - Logs go to stderr via `tracing` (`RUST_LOG`, default `info`).
 - **No authentication.** Bind to the Tailscale IP only and restrict callers with systemd

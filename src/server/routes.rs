@@ -121,12 +121,25 @@ async fn search_route(
         o.filters = req.filters;
         let hits = if req.rerank {
             // Load first (slow, once), retrieve under the store lock, score without it.
-            let rr = state.reranker.as_ref().expect("checked above").get()?;
+            let lazy = state.reranker.as_ref().expect("checked above");
+            let rr = lazy.get()?;
             let cands = {
                 let st = snap.lock();
                 search::search_candidates(&st.meta, &st.vectors, &st.bm25, emb.as_ref(), &o)?
             };
-            search::rerank(cands, &req.query, rr.as_ref(), o.per_paper, o.limit)?
+            match search::rerank(cands, &req.query, rr.as_ref(), o.per_paper, o.limit) {
+                Ok(h) => {
+                    lazy.touch();
+                    h
+                }
+                Err(e) => {
+                    // E.g. a GPU out-of-memory error: free the session, reload on next use.
+                    lazy.invalidate(&rr);
+                    return Err(e.context(
+                        "reranking failed (the reranker was unloaded and reloads on the next rerank search)",
+                    ));
+                }
+            }
         } else {
             let st = snap.lock();
             search::search(&st.meta, &st.vectors, &st.bm25, emb.as_ref(), &o)?
