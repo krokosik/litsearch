@@ -29,10 +29,9 @@ Exit codes: `0` ok, `1` error.
 
 The vault is synced between machines, so only one of them (the library host) converts; the
 others would write the same files and cause sync conflicts. `convert` is a cargo feature
-(default on). Without it (`--no-default-features`, the Nix package `litsearch-client`) the
-binary is a read-only client: `read`, `get`, `cite`, `status` and `pdf` work, `pdf` without OCR
-(flagged pages keep native text and are reported as `ocr_pending`), and nothing writes into the
-vault. In that build `lit status` says conversion happens on the library host, and a missing
+(default on). Without it (`--no-default-features --features ocr`, the Nix package `litsearch-client`) the
+binary is a read-only client: `read`, `get`, `cite`, `status` and `pdf` work, `pdf` with OCR
+on any host, and nothing writes into the vault. In that build `lit status` says conversion happens on the library host, and a missing
 Markdown (`md_missing`) hints that it will appear after the next conversion there.
 
 The library host triggers `lit convert` itself (a systemd path unit on the vault plus an hourly
@@ -68,7 +67,8 @@ lit read doe1999combloop --pages 2-3
 
 ```
 cargo build                       # default features: `convert` and `ocr` (the library host)
-cargo build --no-default-features # read-only client: no `convert`, no OCR (flagged pages keep native text)
+cargo build --no-default-features --features ocr  # read-only client: OCR, no `convert`
+cargo build --no-default-features                 # no OCR either: flagged pages keep native text (`ocr_pending`)
 ```
 
 `ocr` and `convert` are independent features.
@@ -83,7 +83,7 @@ Outputs (x86_64-linux):
 | Output | What |
 | --- | --- |
 | `packages.<system>.litsearch` (= `default`) | `bin/lit`, wrapped with `ORT_DYLIB_PATH` and `PDFIUM_LIB_PATH` pointing at stock nixpkgs `onnxruntime` (CPU) and `pdfium` |
-| `packages.<system>.litsearch-client` | `--no-default-features`, unwrapped: read, get, cite, status, pdf. No `convert`, no OCR, no onnxruntime or pdfium in the closure |
+| `packages.<system>.litsearch-client` | `--no-default-features --features ocr`, wrapped like `litsearch`: read, get, cite, status, pdf with OCR. No `convert`, no vault writes |
 | `packages.<system>.skill` | the `skill/` directory for agent skill managers |
 | `overlays.default` | adds `pkgs.litsearch` and `pkgs.litsearch-client` |
 | `checks.<system>` | tests and clippy (`-D warnings`) for both builds, rustfmt and both packages |

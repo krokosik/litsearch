@@ -28,8 +28,8 @@
       # Consumers add this overlay and get two packages:
       #   `litsearch`        the full build (convert + CPU OCR), built against their own stock
       #                      `onnxruntime` and `pdfium` (never `.override` those);
-      #   `litsearch-client` `--no-default-features`: read, get, cite, status, pdf. No convert,
-      #                      no OCR, no onnxruntime or pdfium in its closure.
+      #   `litsearch-client` `--no-default-features --features ocr`: read, get, cite, status, pdf
+      #                      with OCR, wrapped like `litsearch`. No `convert`, no vault writes.
       overlay =
         final: _prev:
         let
@@ -62,10 +62,10 @@
       };
       cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
-      # The client build: no `convert`, no `ocr`.
+      # The client build: OCR, no `convert`.
       clientArgs = commonArgs // {
         pname = "litsearch-client";
-        cargoExtraArgs = "--no-default-features";
+        cargoExtraArgs = "--no-default-features --features ocr";
       };
       clientArtifacts = craneLib.buildDepsOnly clientArgs;
 
