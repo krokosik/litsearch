@@ -35,8 +35,8 @@ binary is a read-only client: `read`, `get`, `cite`, `status` and `pdf` work, `p
 on any host, and nothing writes into the vault. In that build `lit status` says conversion happens on the library host, and a missing
 Markdown (`md_missing`) hints that it will appear after the next conversion there.
 
-The library host triggers `lit convert` itself (a systemd path unit on `SYSTEM/BIBLIB` and
-`ZETA/PAPERS`, declared in the NixOS config, runs `lit convert --follow`); by hand, run `lit convert` or `lit convert --papers key`.
+The library host triggers `lit convert` itself (a systemd path unit on `SYSTEM/BIBLIB`,
+declared in the NixOS config, runs `lit convert --follow`); by hand, run `lit convert` or `lit convert --papers key`.
 
 - **Lock.** One `lit convert` per host at a time: an exclusive `flock` on
   `$XDG_CACHE_HOME/lit/convert.lock` (default `~/.cache/lit/`, never synced). A second run
