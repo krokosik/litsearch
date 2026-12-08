@@ -14,7 +14,7 @@ All commands run offline in the calling process. Output is JSON when stdout is p
 
 | Command | What |
 | --- | --- |
-| `lit convert [--papers a,b] [--full] [--ocr auto\|off\|force]` | PDFs to `<vault>/.litsearch/md/<citekey>.md`, on demand; prints a JSON summary |
+| `lit convert [--papers a,b] [--full] [--ocr auto\|off\|force] [--settle-secs N]` | library host only (feature `convert`): PDFs to `<vault>/.litsearch/md/<citekey>.md`; prints a JSON summary |
 | `lit status [--deep]` | vault and Markdown paths, papers with missing or stale Markdown, OCR page counts |
 | `lit read <key> [--pages 2-4] [--max-chars N]` | page-sliced Markdown from the cache |
 | `lit get <key>` | metadata, abstract, tags, notes and annotations from the paper note |
@@ -25,10 +25,28 @@ Global flag: `--vault <dir>`. The vault comes from `--vault`, then `$LIT_VAULT`,
 in `~/.config/lit/config.toml`; other keys in that file (such as an old `server`) are ignored.
 Exit codes: `0` ok, `1` error.
 
-### `lit convert` is on demand
+### `lit convert` runs on one host
 
-Nothing runs in the background: no daemon, no watcher, no timer. Run `lit convert` (or
-`lit convert --papers key`) after adding or replacing a PDF. A PDF whose mtime and size match
+The vault is synced between machines, so only one of them (the library host) converts; the
+others would write the same files and cause sync conflicts. `convert` is a cargo feature
+(default on). Without it (`--no-default-features`, the Nix package `litsearch-client`) the
+binary is a read-only client: `read`, `get`, `cite`, `status` and `pdf` work, `pdf` without OCR
+(flagged pages keep native text and are reported as `ocr_pending`), and nothing writes into the
+vault. In that build `lit status` says conversion happens on the library host, and a missing
+Markdown (`md_missing`) hints that it will appear after the next conversion there.
+
+The library host triggers `lit convert` itself (a systemd path unit on the vault plus an hourly
+timer, declared in the NixOS config); by hand, run `lit convert` or `lit convert --papers key`.
+
+- **Lock.** One `lit convert` per host at a time: an exclusive `flock` on
+  `$XDG_CACHE_HOME/lit/convert.lock` (default `~/.cache/lit/`, never synced). A second run
+  waits and says so on stderr; afterwards it finds most papers current.
+- **Settle window.** A PDF modified less than `--settle-secs` (default 30, 0 disables) ago may
+  still be getting written. It is skipped and listed under `deferred` in the summary; the next
+  run converts it. Syncthing temp files (`.syncthing.*.tmp`, `~syncthing~*.tmp`) are never
+  converted.
+
+A PDF whose mtime and size match
 the `source_mtime`/`source_size` recorded in the Markdown frontmatter is skipped without being
 read; if they differ it is hashed once (`source_sha256`), and only changed bytes are converted
 again. A new extractor version, or pages that were flagged for OCR but not OCR'd, also trigger
@@ -49,9 +67,11 @@ lit read doe1999combloop --pages 2-3
 ## Build
 
 ```
-cargo build                       # default feature `ocr`
-cargo build --no-default-features # no OCR: flagged pages keep their native text (`ocr_pending`)
+cargo build                       # default features: `convert` and `ocr` (the library host)
+cargo build --no-default-features # read-only client: no `convert`, no OCR (flagged pages keep native text)
 ```
+
+`ocr` and `convert` are independent features.
 
 OCR needs `libonnxruntime.so` (`ORT_DYLIB_PATH`) and `libpdfium.so` (`PDFIUM_LIB_PATH`, the
 directory) at runtime. `nix develop` sets both.
@@ -63,16 +83,17 @@ Outputs (x86_64-linux):
 | Output | What |
 | --- | --- |
 | `packages.<system>.litsearch` (= `default`) | `bin/lit`, wrapped with `ORT_DYLIB_PATH` and `PDFIUM_LIB_PATH` pointing at stock nixpkgs `onnxruntime` (CPU) and `pdfium` |
+| `packages.<system>.litsearch-client` | `--no-default-features`, unwrapped: read, get, cite, status, pdf. No `convert`, no OCR, no onnxruntime or pdfium in the closure |
 | `packages.<system>.skill` | the `skill/` directory for agent skill managers |
-| `overlays.default` | adds `pkgs.litsearch` |
-| `checks.<system>` | tests, clippy (`-D warnings`), rustfmt and the package |
+| `overlays.default` | adds `pkgs.litsearch` and `pkgs.litsearch-client` |
+| `checks.<system>` | tests and clippy (`-D warnings`) for both builds, rustfmt and both packages |
 
 ```nix
 inputs.litsearch.url = "github:krokosik/litsearch";
 inputs.litsearch.inputs.nixpkgs.follows = "nixpkgs";
 # ...
 nixpkgs.overlays = [ inputs.litsearch.overlays.default ];
-# then: pkgs.litsearch
+# then: pkgs.litsearch (library host) or pkgs.litsearch-client (everywhere else)
 ```
 
 The overlay builds against the consumer's own `onnxruntime` and `pdfium`. Do not
@@ -80,5 +101,5 @@ The overlay builds against the consumer's own `onnxruntime` and `pdfium`. Do not
 
 ## Layout
 
-The vault is read-only except for `<vault>/.litsearch/md/`. `lit pdf` caches its output in
+The vault is read-only except for `<vault>/.litsearch/md/`, and only a build with `convert` writes there. `lit pdf` caches its output in
 `~/.cache/lit/pdf/`. Notes on extraction quality and OCR are in `docs/extraction-findings.md`.

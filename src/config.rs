@@ -30,6 +30,15 @@ pub fn config_file_path() -> PathBuf {
     base.join("lit").join("config.toml")
 }
 
+/// `$XDG_CACHE_HOME/lit` (default `~/.cache/lit`): host-local, never synced with the vault.
+pub fn cache_dir() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".cache"))
+        .join("lit")
+}
+
 fn load_file(path: &Path) -> FileConfig {
     match std::fs::read_to_string(path) {
         Ok(s) => toml::from_str(&s).unwrap_or_else(|e| {

@@ -83,6 +83,7 @@ Always JSON. Reads no PDF unless `--deep` (then every PDF is hashed).
 |---|---|---|
 | `vault`, `md_dir` | string | absolute paths; `md_dir` is `<vault>/.litsearch/md` |
 | `ocr_available` | bool | |
+| `convert_available` | bool | false in the client build (non-library hosts); `note` then says conversion runs on the library host |
 | `notes` | int | paper notes in `ZETA/PAPERS` |
 | `with_pdf` | int | notes whose PDF resolves |
 | `md_files` | int | Markdown files in `md_dir` |
@@ -94,9 +95,9 @@ Always JSON. Reads no PDF unless `--deep` (then every PDF is hashed).
 | `orphan_md` | string[] | Markdown files whose paper note is gone |
 | `deep` | bool | |
 
-## `lit convert [--papers a,b] [--full] [--ocr auto|off|force]`
+## `lit convert [--papers a,b] [--full] [--ocr auto|off|force] [--settle-secs N]`
 
-Writes `.litsearch/md/<key>.md` (creating the directory) and prints a JSON summary on stdout;
+Library host only. Writes `.litsearch/md/<key>.md` (creating the directory) and prints a JSON summary on stdout;
 progress lines go to stderr. `--full` converts again even when current; `--ocr force` OCRs
 every page and implies `--full`. An unchanged PDF is skipped by mtime and size, without
 hashing. Exit 1 when any paper failed (the summary is still printed).
@@ -107,6 +108,7 @@ hashing. Exit 1 when any paper failed (the summary is still printed).
 | `no_pdf` | int | notes without a PDF |
 | `md_written` | int | converted this run |
 | `md_current` | int | skipped, already current |
+| `deferred` | string[] | citekeys whose PDF changed less than `--settle-secs` (default 30) ago; a later run converts them |
 | `ocr_pages` | int | pages OCR'd in files written this run |
 | `md_dir` | string | |
 | `warnings` | string[] | e.g. flagged pages left without OCR |
@@ -120,7 +122,7 @@ code is 1.
 
 | `error` | fields | meaning and action |
 |---|---|---|
-| `md_missing` | `citekey`, `hint` | No Markdown for the paper. Run `lit convert --papers <key>`. |
+| `md_missing` | `citekey`, `hint` | No Markdown for the paper. Run `lit convert --papers <key>` on the library host; elsewhere the hint says conversion runs automatically on the library host. |
 | `not_found` | `message` | `lit get`: no note for the key. Check the key with `rg -l`. |
 | `error` | `message` | Anything else: bad page spec (`no pages in `99` (document has 3)`), unknown `--format`, `cite` key missing from `refs.bib`, unreadable PDF path, no vault configured. |
 

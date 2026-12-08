@@ -15,7 +15,10 @@ name = "lit"
 path = "src/main.rs"
 
 [features]
-default = ["ocr"]
+default = ["ocr", "convert"]
+# `lit convert` and everything else that writes to the vault. Only the library host builds
+# it; `--no-default-features` is the read-only client (read, get, cite, status, pdf).
+convert = []
 # Local CPU OCR (PaddleOCR via oar-ocr, ONNX Runtime and PDFium loaded at runtime).
 # Without it, flagged pages keep their native text and are reported as `ocr_pending`.
 ocr = ["pdf-inspector/ocr"]

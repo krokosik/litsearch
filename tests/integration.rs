@@ -1,6 +1,8 @@
 //! Library-level end to end on a copy of the fixture vault: `convert` (incremental, `--full`,
 //! `--papers`), `status`, `read`, `get`, `cite`. OCR is off, so no models are needed.
 
+#![cfg(feature = "convert")]
+
 mod common;
 
 use common::*;
@@ -13,6 +15,7 @@ fn opts() -> ConvertOptions {
     ConvertOptions {
         ocr: OcrMode::Off,
         progress: false,
+        settle_secs: 0,
         ..Default::default()
     }
 }

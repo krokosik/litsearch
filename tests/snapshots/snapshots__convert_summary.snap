@@ -3,6 +3,7 @@ source: tests/snapshots.rs
 expression: v
 ---
 {
+  "deferred": [],
   "elapsed_s": "[secs]",
   "errors": [],
   "md_current": 0,

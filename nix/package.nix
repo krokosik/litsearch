@@ -1,8 +1,11 @@
 # litsearch (`lit`), built with crane. Call it with `callPackage`:
 #   callPackage ./nix/package.nix { inherit craneLib src; }
 #
-# OCR is on (the default `ocr` feature) and runs on the CPU. The wrapper points `lit` at
-# nixpkgs' stock `onnxruntime` and `pdfium`, which are cached; never `.override` them.
+# Two builds of the same crate:
+#   client = false (default): all features (`convert`, `ocr`), CPU OCR. The wrapper points `lit` at
+#     nixpkgs' stock `onnxruntime` and `pdfium`, which are cached; never `.override` them.
+#   client = true: `--no-default-features`, the read-only client (read, get, cite, status, pdf;
+#     no convert, no OCR). Unwrapped, and onnxruntime and pdfium are not in its closure.
 {
   lib,
   stdenv,
@@ -16,12 +19,14 @@
   src,
   onnxruntime,
   pdfium,
+  client ? false,
 }:
 let
   commonArgs = {
     inherit src;
     strictDeps = true;
-    pname = "litsearch";
+    pname = if client then "litsearch-client" else "litsearch";
+    cargoExtraArgs = lib.optionalString client "--no-default-features";
     nativeBuildInputs = [
       pkg-config
       cmake
@@ -43,24 +48,30 @@ let
       inherit cargoArtifacts;
       doCheck = false; # tests run in `checks`
       postFixup = slimRpath;
-      meta.mainProgram = "lit";
+      meta = {
+        description = "Read-only client for an Obsidian literature vault (no conversion, no OCR)";
+        mainProgram = "lit";
+      };
     }
   );
 in
-# `lit` looks up both libraries at runtime: ORT_DYLIB_PATH is the .so file,
-# PDFIUM_LIB_PATH is the directory that holds libpdfium.so.
-runCommand "litsearch"
-  {
-    nativeBuildInputs = [ makeWrapper ];
-    meta = {
-      description = "Read and convert papers in an Obsidian literature vault (PDF to Markdown with OCR)";
-      mainProgram = "lit";
-    };
-    passthru = { inherit unwrapped cargoArtifacts; };
-  }
-  ''
-    mkdir -p $out/bin
-    makeWrapper ${unwrapped}/bin/lit $out/bin/lit \
-      --set ORT_DYLIB_PATH ${onnxruntime}/lib/libonnxruntime.so \
-      --set PDFIUM_LIB_PATH ${pdfium}/lib
-  ''
+if client then
+  unwrapped
+else
+  # `lit` looks up both libraries at runtime: ORT_DYLIB_PATH is the .so file,
+  # PDFIUM_LIB_PATH is the directory that holds libpdfium.so.
+  runCommand "litsearch"
+    {
+      nativeBuildInputs = [ makeWrapper ];
+      meta = {
+        description = "Read and convert papers in an Obsidian literature vault (PDF to Markdown with OCR)";
+        mainProgram = "lit";
+      };
+      passthru = { inherit unwrapped cargoArtifacts; };
+    }
+    ''
+      mkdir -p $out/bin
+      makeWrapper ${unwrapped}/bin/lit $out/bin/lit \
+        --set ORT_DYLIB_PATH ${onnxruntime}/lib/libonnxruntime.so \
+        --set PDFIUM_LIB_PATH ${pdfium}/lib
+    ''

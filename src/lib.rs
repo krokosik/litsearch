@@ -2,6 +2,7 @@
 //! Markdown (with local OCR), paper notes, citations. Search is left to `rg`.
 pub mod api;
 pub mod config;
+#[cfg(feature = "convert")]
 pub mod convert;
 pub mod local;
 pub mod mdcache;

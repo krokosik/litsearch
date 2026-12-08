@@ -74,7 +74,8 @@ impl Fixture {
 
     /// `lit convert` with OCR off (independent of OCR models), asserting success.
     pub fn convert(&self, extra: &[&str]) -> Value {
-        let mut args = vec!["convert", "--ocr", "off"];
+        // fixture PDFs were just copied, so no settle window
+        let mut args = vec!["convert", "--ocr", "off", "--settle-secs", "0"];
         args.extend_from_slice(extra);
         let o = self.lit(&args);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

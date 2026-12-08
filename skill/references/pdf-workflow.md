@@ -1,7 +1,7 @@
 # PDF workflow
 
 Use this for any PDF: downloads, attachments, datasheets, theses. For a paper in the library,
-use `lit read <key>` (and `lit convert --papers <key>` if its Markdown is missing) instead. Creating, editing, merging, splitting or form-filling
+use `lit read <key>` (and, on the library host, `lit convert --papers <key>` if its Markdown is missing) instead. Creating, editing, merging, splitting or form-filling
 PDFs is out of scope; use the pdf skill for that.
 
 ## Steps

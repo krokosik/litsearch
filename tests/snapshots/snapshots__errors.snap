@@ -15,6 +15,7 @@ expression: all
   },
   "convert_unknown_paper": {
     "_exit": 1,
+    "deferred": [],
     "elapsed_s": "[secs]",
     "errors": [
       "nope: no paper note"

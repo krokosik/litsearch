@@ -25,14 +25,23 @@
           ];
         };
 
-      # Consumers add this overlay and get `litsearch`, built against their own stock
-      # `onnxruntime` and `pdfium` (CPU; never `.override` them).
-      overlay = final: _prev: {
-        litsearch = final.callPackage ./nix/package.nix {
-          craneLib = crane.mkLib final;
-          src = mkSrc (crane.mkLib final);
+      # Consumers add this overlay and get two packages:
+      #   `litsearch`        the full build (convert + CPU OCR), built against their own stock
+      #                      `onnxruntime` and `pdfium` (never `.override` those);
+      #   `litsearch-client` `--no-default-features`: read, get, cite, status, pdf. No convert,
+      #                      no OCR, no onnxruntime or pdfium in its closure.
+      overlay =
+        final: _prev:
+        let
+          args = {
+            craneLib = crane.mkLib final;
+            src = mkSrc (crane.mkLib final);
+          };
+        in
+        {
+          litsearch = final.callPackage ./nix/package.nix args;
+          litsearch-client = final.callPackage ./nix/package.nix (args // { client = true; });
         };
-      };
 
       pkgs = import nixpkgs {
         inherit system;
@@ -53,6 +62,13 @@
       };
       cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
+      # The client build: no `convert`, no `ocr`.
+      clientArgs = commonArgs // {
+        pname = "litsearch-client";
+        cargoExtraArgs = "--no-default-features";
+      };
+      clientArtifacts = craneLib.buildDepsOnly clientArgs;
+
       # The OCR code path loads these at runtime; the tests only need them present.
       testEnv = {
         ORT_DYLIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
@@ -66,6 +82,7 @@
       packages.${system} = {
         litsearch = pkgs.litsearch;
         default = self.packages.${system}.litsearch;
+        litsearch-client = pkgs.litsearch-client;
 
         # The agent skill, in the shape of nunix.agentSkills.sources (a skill directory).
         skill = pkgs.runCommand "litsearch-skill" { } "cp -r ${./skill} $out";
@@ -81,11 +98,20 @@
             cargoClippyExtraArgs = "--all-targets -- -D warnings";
           }
         );
+        tests-client = craneLib.cargoTest (clientArgs // testEnv // { cargoArtifacts = clientArtifacts; });
+        clippy-client = craneLib.cargoClippy (
+          clientArgs
+          // testEnv
+          // {
+            cargoArtifacts = clientArtifacts;
+            cargoClippyExtraArgs = "--all-targets -- -D warnings";
+          }
+        );
         fmt = craneLib.cargoFmt {
           inherit src;
           pname = "litsearch";
         };
-        inherit (self.packages.${system}) litsearch;
+        inherit (self.packages.${system}) litsearch litsearch-client;
       };
 
       devShells.${system}.default = pkgs.mkShell {

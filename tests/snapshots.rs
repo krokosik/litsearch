@@ -1,6 +1,8 @@
 //! JSON snapshots of what `lit` prints, through the real binary on the fixture vault.
 //! Volatile fields (timestamps, durations, temp paths) are redacted.
 
+#![cfg(feature = "convert")]
+
 mod common;
 
 use common::*;
@@ -92,7 +94,15 @@ fn errors() {
     );
     run(
         "convert_unknown_paper",
-        &["convert", "--ocr", "off", "--papers", "nope"],
+        &[
+            "convert",
+            "--ocr",
+            "off",
+            "--settle-secs",
+            "0",
+            "--papers",
+            "nope",
+        ],
     );
     assert_json_snapshot!(all, {".convert_unknown_paper.elapsed_s" => "[secs]"});
 }

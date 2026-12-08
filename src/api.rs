@@ -34,6 +34,10 @@ pub struct ConvertSummary {
     pub md_written: usize,
     /// Already current: skipped by mtime+size, or by sha when only the stamp changed.
     pub md_current: usize,
+    /// Citekeys whose PDF changed less than `--settle-secs` ago (maybe still being written);
+    /// the next run picks them up.
+    #[serde(default)]
+    pub deferred: Vec<String>,
     /// OCR'd pages in the files written by this run.
     pub ocr_pages: usize,
     pub md_dir: String,
@@ -56,6 +60,11 @@ pub struct StatusReport {
     pub vault: String,
     pub md_dir: String,
     pub ocr_available: bool,
+    /// False in the client build: `lit convert` exists only on the library host.
+    pub convert_available: bool,
+    /// Set in the client build: where conversion happens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub notes: usize,
     pub with_pdf: usize,
     pub md_files: usize,

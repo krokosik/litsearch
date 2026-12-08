@@ -3,10 +3,14 @@
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "convert")]
+use std::path::PathBuf;
 
 use crate::config::Config;
-use crate::pdf::{Extraction, PageSource, extractor_id};
+#[cfg(feature = "convert")]
+use crate::pdf::extractor_id;
+use crate::pdf::{Extraction, PageSource};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MdFrontmatter {
@@ -81,6 +85,7 @@ pub fn read_frontmatter(path: &Path) -> Option<MdFrontmatter> {
 
 /// True when the cached file is missing, was built from another PDF, or by another extractor.
 /// With `retry_ocr`, a file that still has OCR-pending pages is also stale.
+#[cfg(feature = "convert")]
 pub fn needs_regen(path: &Path, pdf_sha: &str, retry_ocr: bool) -> bool {
     match read_frontmatter(path) {
         Some(fm) => {
@@ -93,6 +98,7 @@ pub fn needs_regen(path: &Path, pdf_sha: &str, retry_ocr: bool) -> bool {
 }
 
 /// Identity of the PDF a markdown file was made from.
+#[cfg(feature = "convert")]
 #[derive(Debug, Clone, Copy)]
 pub struct Source<'a> {
     /// Vault-relative path.
@@ -104,6 +110,7 @@ pub struct Source<'a> {
 
 /// Cheap freshness test: same extractor and same PDF mtime and size as recorded, and (with
 /// `retry_ocr`) nothing left to OCR. No hashing. `false` means "check the sha next".
+#[cfg(feature = "convert")]
 pub fn stamp_current(path: &Path, mtime: i64, size: u64, retry_ocr: bool) -> bool {
     read_frontmatter(path).is_some_and(|fm| {
         fm.extractor == extractor_id()
@@ -115,6 +122,7 @@ pub fn stamp_current(path: &Path, mtime: i64, size: u64, retry_ocr: bool) -> boo
 
 /// Record a new mtime and size in an otherwise current file (the PDF was touched or copied
 /// but its bytes are the same), keeping the body.
+#[cfg(feature = "convert")]
 pub fn restamp(path: &Path, mtime: i64, size: u64) -> Result<()> {
     let text = std::fs::read_to_string(path)?;
     let (fm, body) = crate::vault::split_frontmatter(&text);
@@ -129,6 +137,7 @@ pub fn restamp(path: &Path, mtime: i64, size: u64) -> Result<()> {
 }
 
 /// Write the cache file for one paper. Returns the path.
+#[cfg(feature = "convert")]
 pub fn write(
     cfg: &Config,
     key: &str,
@@ -177,12 +186,8 @@ pub fn parse_pages(text: &str) -> Vec<MdPage> {
 
 pub fn load_pages(cfg: &Config, key: &str) -> Result<(MdFrontmatter, Vec<MdPage>)> {
     let path = cfg.md_path(key);
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        anyhow!(
-            "no markdown for `{key}` at {}; run `lit convert --papers {key}`",
-            path.display()
-        )
-    })?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| anyhow!("no markdown for `{key}` at {}", path.display()))?;
     let (fm, _) = crate::vault::split_frontmatter(&text);
     let fm: MdFrontmatter =
         serde_yaml::from_str(fm.ok_or_else(|| anyhow!("{} has no frontmatter", path.display()))?)?;
@@ -299,7 +304,7 @@ pub fn slice(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "convert"))]
 mod tests {
     use super::*;
     use crate::normalize::NormStats;

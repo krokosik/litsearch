@@ -1,7 +1,7 @@
 //! `lit`: a small local tool for a literature vault. Everything runs offline in this process.
 //!
 //! * `read`, `get`, `cite` read the vault and the Markdown cache.
-//! * `convert` turns paper PDFs into page-marked Markdown under `<vault>/.litsearch/md`
+//! * `convert` (only with the `convert` feature: the library host) turns paper PDFs into page-marked Markdown under `<vault>/.litsearch/md`
 //!   (on demand, with local CPU OCR for scanned pages); `status` reports what is stale.
 //! * `pdf` converts any PDF (path or URL).
 //!
@@ -15,6 +15,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use litsearch::config::Config;
+#[cfg(feature = "convert")]
 use litsearch::convert::{self, ConvertOptions};
 use litsearch::local::{self, ReadError};
 use litsearch::pdf::OcrMode;
@@ -39,7 +40,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Convert paper PDFs to page-marked Markdown in <vault>/.litsearch/md (on demand)
+    /// Convert paper PDFs to page-marked Markdown in <vault>/.litsearch/md (library host only)
+    #[cfg(feature = "convert")]
     Convert {
         /// Convert again even when the Markdown is current
         #[arg(long)]
@@ -50,6 +52,9 @@ enum Cmd {
         /// OCR mode: auto (flagged pages), off, or force (all pages; implies --full)
         #[arg(long, default_value = "auto")]
         ocr: OcrMode,
+        /// Defer PDFs modified less than this many seconds ago (maybe still being written)
+        #[arg(long, default_value_t = convert::DEFAULT_SETTLE_SECS)]
+        settle_secs: u64,
     },
     /// Vault and Markdown paths, missing or stale Markdown, OCR counts
     Status {
@@ -99,6 +104,7 @@ enum Failure {
     /// A structured error for agents (`{"error": code, ...}`).
     Structured(Value),
     /// Already reported on stdout (e.g. the `errors` of a convert summary); only set the exit code.
+    #[cfg(feature = "convert")]
     Reported,
     Other(anyhow::Error),
 }
@@ -147,6 +153,7 @@ fn main() {
 
 fn report(f: Failure, json_out: bool) -> i32 {
     let value = match f {
+        #[cfg(feature = "convert")]
         Failure::Reported => return 1,
         Failure::Structured(v) => v,
         Failure::Other(e) => json!({"error": "error", "message": format!("{e:#}")}),
@@ -167,14 +174,32 @@ fn report(f: Failure, json_out: bool) -> i32 {
     1
 }
 
+/// What to do about a paper without Markdown: convert it here, or wait for the library host.
+fn md_missing_hint(key: &str) -> String {
+    if cfg!(feature = "convert") {
+        format!("lit convert --papers {key}")
+    } else {
+        "not converted yet; conversion runs automatically on the library host".into()
+    }
+}
+
 fn cfg(cli: &Cli) -> Result<Config> {
     Config::resolve(cli.vault.clone())
 }
 
 fn run(cli: Cli, json_out: bool) -> Result<(), Failure> {
     match &cli.cmd {
-        Cmd::Convert { full, papers, ocr } => {
+        #[cfg(feature = "convert")]
+        Cmd::Convert {
+            full,
+            papers,
+            ocr,
+            settle_secs,
+        } => {
             let cfg = cfg(&cli)?;
+            // One convert per host at a time; a second run waits here.
+            let _lock =
+                convert::acquire_lock(&litsearch::config::cache_dir().join("convert.lock"))?;
             let sum = convert::run(
                 &cfg,
                 &ConvertOptions {
@@ -182,6 +207,7 @@ fn run(cli: Cli, json_out: bool) -> Result<(), Failure> {
                     papers: papers.clone(),
                     ocr: *ocr,
                     progress: true,
+                    settle_secs: *settle_secs,
                 },
             )?;
             print_json(&serde_json::to_value(&sum)?);
@@ -219,7 +245,7 @@ fn run(cli: Cli, json_out: bool) -> Result<(), Failure> {
                     return Err(Failure::Structured(json!({
                         "error": "md_missing",
                         "citekey": key,
-                        "hint": format!("lit convert --papers {key}"),
+                        "hint": md_missing_hint(&key),
                     })));
                 }
                 Err(ReadError::Other(e)) => return Err(e.into()),

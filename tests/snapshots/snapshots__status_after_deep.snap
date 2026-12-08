@@ -3,6 +3,7 @@ source: tests/snapshots.rs
 expression: f.json(&o)
 ---
 {
+  "convert_available": true,
   "deep": true,
   "md_dir": "[TMP]/vault/.litsearch/md",
   "md_files": 2,

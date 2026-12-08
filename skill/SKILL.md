@@ -94,12 +94,16 @@ give its page.
 
 ## 4. Missing or stale Markdown
 
-`lit read` fails with `{"error":"md_missing"}` when a paper has no Markdown yet. Convert it on
-demand (nothing runs in the background):
+`lit read` fails with `{"error":"md_missing"}` when a paper has no Markdown yet.
+
+`lit convert` exists only on the library host, lindbladian, where a systemd path unit converts
+new and changed PDFs automatically. On any other host there is no `lit convert` (check
+`convert_available` in `lit status`): tell the user the Markdown will appear after the next
+conversion on lindbladian and syncs here; do not try to convert. On lindbladian, convert on demand:
 
 ```sh
 lit convert --papers smith2021            # comma-separated keys; no flag = every paper with a PDF
-lit status                                # overview
+lit status                                # overview (every host)
 ```
 
 `lit status` prints the vault and Markdown paths, papers with a PDF whose Markdown is missing
@@ -108,7 +112,8 @@ waiting for OCR (`ocr_pending_pages`). It does not hash PDFs; `--deep` does. A p
 missing from `rg` results because it has no Markdown can be fixed the same way. `lit convert`
 skips PDFs that have not changed, so re-running it is cheap, and OCR of scanned pages runs
 locally on the CPU (a few seconds per page). Do not run a bare `lit convert` over a large
-library without telling the user; use `--papers`.
+library without telling the user; use `--papers`. PDFs modified in the last 30 s are reported
+as `deferred` (maybe still being written); run again later.
 
 ## Any other PDF
 

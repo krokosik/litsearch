@@ -124,3 +124,108 @@ fn closed_stdout_ends_quietly_instead_of_panicking() {
         );
     }
 }
+
+#[cfg(feature = "convert")]
+mod convert_host {
+    use super::*;
+    use std::fs::File;
+    use std::time::{Duration, SystemTime};
+
+    fn convert_cmd(f: &Fixture, extra: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_lit"));
+        c.args(["--json", "convert", "--ocr", "off"])
+            .args(extra)
+            .env("HOME", f.dir.path().join("home"))
+            .env("XDG_CACHE_HOME", f.dir.path().join("cache"))
+            .env("LIT_VAULT", &f.cfg.vault);
+        c
+    }
+
+    #[test]
+    fn fresh_pdfs_are_deferred_until_settled() {
+        let f = Fixture::new();
+        // just copied: inside the default 30 s window
+        let o = convert_cmd(&f, &["--papers", "doe1999combloop"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let v = f.json(&o);
+        assert_eq!(v["deferred"], serde_json::json!(["doe1999combloop"]));
+        assert_eq!(v["md_written"], 0);
+        assert!(!f.cfg.md_path("doe1999combloop").exists());
+
+        // a PDF last modified long ago is converted
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        File::options()
+            .write(true)
+            .open(f.pdf("doe1999combloop"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let o = convert_cmd(&f, &["--papers", "doe1999combloop"])
+            .output()
+            .unwrap();
+        let v = f.json(&o);
+        assert_eq!(
+            (
+                v["md_written"].as_u64(),
+                v["deferred"].as_array().map(Vec::len)
+            ),
+            (Some(1), Some(0))
+        );
+
+        // `--settle-secs 0` turns the window off
+        let o = convert_cmd(&f, &["--settle-secs", "0", "--papers", "roe1983cavity"])
+            .output()
+            .unwrap();
+        assert_eq!(f.json(&o)["md_written"], 1);
+    }
+
+    #[test]
+    fn second_convert_waits_for_the_lock() {
+        let f = Fixture::new();
+        let lock = f.dir.path().join("cache/lit/convert.lock");
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let held = File::create(&lock).unwrap();
+        held.lock().unwrap();
+
+        let mut child = convert_cmd(&f, &["--settle-secs", "0", "--papers", "doe1999combloop"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(child.try_wait().unwrap().is_none(), "ran while locked");
+        assert!(!f.cfg.md_path("doe1999combloop").exists());
+
+        drop(held);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("waiting"));
+        assert!(f.cfg.md_path("doe1999combloop").is_file());
+    }
+}
+
+#[cfg(not(feature = "convert"))]
+mod client_build {
+    use super::*;
+
+    #[test]
+    fn convert_is_not_a_command() {
+        let f = Fixture::new();
+        assert_eq!(f.lit(&["convert"]).status.code(), Some(2));
+    }
+
+    #[test]
+    fn status_and_read_point_at_the_library_host() {
+        let f = Fixture::new();
+        let v = f.json(&f.lit(&["status"]));
+        assert_eq!(v["convert_available"], false);
+        assert!(v["note"].as_str().unwrap().contains("library host"));
+        let o = f.lit(&["read", "doe1999combloop"]);
+        assert_eq!(o.status.code(), Some(1));
+        let v = f.json(&o);
+        assert_eq!(v["error"], "md_missing");
+        assert!(v["hint"].as_str().unwrap().contains("library host"));
+    }
+}

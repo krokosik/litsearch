@@ -8,15 +8,20 @@ use std::collections::HashSet;
 use crate::api::{StaleMd, StatusReport};
 use crate::config::Config;
 use crate::pdf::extractor_id;
-use crate::{convert, mdcache, vault};
+use crate::{mdcache, vault};
 
 pub fn report(cfg: &Config, deep: bool) -> Result<StatusReport> {
     let files = vault::scan(cfg)?;
-    let retry = convert::retry_ocr(crate::pdf::OcrMode::Auto);
+    // A build with OCR retries files that still have OCR-pending pages.
+    let retry = crate::ocr::AVAILABLE;
     let mut r = StatusReport {
         vault: cfg.vault.display().to_string(),
         md_dir: cfg.md_dir().display().to_string(),
         ocr_available: crate::ocr::AVAILABLE,
+        convert_available: cfg!(feature = "convert"),
+        note: (!cfg!(feature = "convert")).then(|| {
+            "this build cannot convert; conversion runs on the library host and the Markdown syncs here".into()
+        }),
         notes: files.len(),
         with_pdf: 0,
         md_files: 0,
