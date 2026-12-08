@@ -115,6 +115,18 @@ locally on the CPU (a few seconds per page). Do not run a bare `lit convert` ove
 library without telling the user; use `--papers`. PDFs modified in the last 30 s are reported
 as `deferred` (maybe still being written); run again later.
 
+## Figures and equations
+
+The Markdown holds captions, not figures. To inspect a figure, or an equation that OCR garbled:
+
+```sh
+rg -n -i 'Fig(ure)?\.? *3' .litsearch/md/smith2021.md   # the page is the nearest <!-- page N --> above
+lit render smith2021 --pages 5                            # prints the PNG path (cache, not the vault)
+```
+
+Then open the PNG with your image-reading tool. `lit render` takes a key or any PDF path, `--dpi`
+(default 150) and `--max-px` (default 2000).
+
 ## Any other PDF
 
 For a PDF that is not in the library, or any PDF you need to read or extract from, follow

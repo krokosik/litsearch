@@ -1675,6 +1675,7 @@ dependencies = [
  "clap",
  "insta",
  "pdf-inspector",
+ "png",
  "regex",
  "serde",
  "serde_json",

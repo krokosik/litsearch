@@ -19,6 +19,7 @@ All commands run offline in the calling process. Output is JSON when stdout is p
 | `lit read <key> [--pages 2-4] [--max-chars N]` | page-sliced Markdown from the cache |
 | `lit get <key>` | metadata, abstract, tags, notes and annotations from the paper note |
 | `lit cite <key> [--format bibtex\|wikilink\|json]` | citation from `refs.bib` |
+| `lit render <key\|path> --pages 3[,5-6] [--dpi 150] [--max-px 2000] [--out dir]` | pages to PNG with PDFium (needs `ocr`), in `~/.cache/lit/render/<key-or-sha>/p<N>.png`, never in the vault; prints the paths (JSON: `{"pages":[{"page","path"}]}`) |
 | `lit pdf [info] <path-or-url> [--out f] [--stdout] [--ocr ...] [--raw] [--pages N-M]` | any PDF to Markdown; `info` is a quick triage |
 
 Global flag: `--vault <dir>`. The vault comes from `--vault`, then `$LIT_VAULT`, then `vault`
@@ -55,6 +56,13 @@ implies `--full`.
 OCR (PaddleOCR through `pdf-inspector`) runs on the CPU, a few seconds per page. The models are
 downloaded on first use.
 
+### Figures
+
+The Markdown has captions but not the figures. To look at one, find the page (`rg -n -i 'fig. 3'
+.litsearch/md/<key>.md`, then the nearest `<!-- page N -->` above) and run
+`lit render <key> --pages N`; open the PNG with an image-reading tool. The long edge is capped at
+2000 px (`--max-px`; the DPI is lowered to fit), and a page out of range is an error.
+
 ### Searching
 
 ```sh
@@ -71,7 +79,7 @@ cargo build --no-default-features --features ocr  # read-only client: OCR, no `c
 cargo build --no-default-features                 # no OCR either: flagged pages keep native text (`ocr_pending`)
 ```
 
-`ocr` and `convert` are independent features.
+`ocr` and `convert` are independent features; `lit render` comes with `ocr` (it needs PDFium).
 
 OCR needs `libonnxruntime.so` (`ORT_DYLIB_PATH`) and `libpdfium.so` (`PDFIUM_LIB_PATH`, the
 directory) at runtime. `nix develop` sets both.

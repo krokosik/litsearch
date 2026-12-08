@@ -229,3 +229,98 @@ mod client_build {
         assert!(v["hint"].as_str().unwrap().contains("library host"));
     }
 }
+
+#[cfg(feature = "ocr")]
+mod render {
+    use super::*;
+
+    #[test]
+    fn renders_a_page_to_png_in_the_cache_not_the_vault() {
+        // PDFium comes from the wrapper or `nix develop`; without it there is nothing to test.
+        if std::env::var_os("PDFIUM_LIB_PATH").is_none() {
+            eprintln!("skipped: PDFIUM_LIB_PATH not set");
+            return;
+        }
+        let f = Fixture::new();
+        let pdf = f.pdf("doe1999combloop");
+        let pdf = pdf.to_str().unwrap();
+
+        // default destination: <cache>/lit/render/<sha>/p1.png, JSON output
+        let o = Command::new(env!("CARGO_BIN_EXE_lit"))
+            .args(["--json", "render", pdf, "--pages", "1,3"])
+            .env("HOME", f.dir.path().join("home"))
+            .env_remove("XDG_CACHE_HOME")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        let pages = v["pages"].as_array().unwrap();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[1]["page"], 3);
+        let path = pages[0]["path"].as_str().unwrap();
+        assert!(path.contains(".cache/lit/render/") && path.ends_with("p1.png"));
+        let png = std::fs::read(path).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        // IHDR: width and height, long edge within the default cap
+        let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        assert!(w.max(h) <= 2000 && w.min(h) > 100, "{w}x{h}");
+
+        // --max-px shrinks the image
+        let o = f.lit(&["render", pdf, "--pages", "1", "--max-px", "400"]);
+        assert!(o.status.success());
+        let out = f.dir.path().join("pngs");
+        let o = Command::new(env!("CARGO_BIN_EXE_lit"))
+            .args(["render", pdf, "--pages", "2", "--max-px", "400", "--out"])
+            .arg(&out)
+            .env("HOME", f.dir.path().join("home"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        // piped stdout is JSON, like every command
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(v["pages"][0]["path"], out.join("p2.png").to_str().unwrap());
+        let png = std::fs::read(out.join("p2.png")).unwrap();
+        let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        assert!(w.max(h) <= 400, "{w}x{h}");
+
+        // a citekey works too, and out-of-range pages are a clean error
+        let o = f.lit(&[
+            "render",
+            "doe1999combloop",
+            "--pages",
+            "1",
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let o = f.lit(&[
+            "render",
+            "doe1999combloop",
+            "--pages",
+            "99",
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(o.status.code(), Some(1));
+        assert!(f.json(&o)["message"].as_str().unwrap().contains("no pages"));
+    }
+
+    #[test]
+    fn refuses_to_write_into_the_vault() {
+        let f = Fixture::new();
+        let inside = f.cfg.vault.join("pngs");
+        let o = f.lit(&[
+            "render",
+            "doe1999combloop",
+            "--pages",
+            "1",
+            "--out",
+            inside.to_str().unwrap(),
+        ]);
+        assert_eq!(o.status.code(), Some(1));
+        assert!(f.json(&o)["message"].as_str().unwrap().contains("vault"));
+        assert!(!inside.exists());
+    }
+}

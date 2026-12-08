@@ -10,5 +10,7 @@ pub mod normalize;
 pub mod ocr;
 pub mod pdf;
 pub mod pdfcmd;
+#[cfg(feature = "ocr")]
+pub mod render;
 pub mod status;
 pub mod vault;

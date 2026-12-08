@@ -69,6 +69,12 @@ always holds the whole document.
 | `title` | string or null |
 | `ocr_available` | bool (this binary can OCR, locally on the CPU) |
 
+## `lit render <key|path> --pages N[,M-K] [--dpi 150] [--max-px 2000] [--out DIR]`
+
+Writes `p<N>.png` for each page into `--out`, default `~/.cache/lit/render/<key-or-sha>/`; never
+into the vault. JSON: `{"pages":[{"page":N,"path":"..."}]}`; on a terminal, one path per line.
+Pages outside the document give an error (`no pages in ...`); an unknown key gives `not_found`.
+
 ## `lit cite <key>`
 
 `--format bibtex` (default) prints the raw BibTeX entry. `--format wikilink` prints

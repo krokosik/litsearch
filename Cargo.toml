@@ -20,14 +20,16 @@ default = ["ocr", "convert"]
 # it; `--no-default-features --features ocr` is the read-only client (read, get, cite, status, pdf).
 convert = []
 # Local CPU OCR (PaddleOCR via oar-ocr, ONNX Runtime and PDFium loaded at runtime).
+# Also enables `lit render` (PDFium to PNG).
 # Without it, flagged pages keep their native text and are reported as `ocr_pending`.
-ocr = ["pdf-inspector/ocr"]
+ocr = ["pdf-inspector/ocr", "dep:png"]
 
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 pdf-inspector = "1.27.2"
+png = { version = "0.18", optional = true }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

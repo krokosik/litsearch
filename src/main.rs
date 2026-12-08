@@ -78,6 +78,23 @@ enum Cmd {
         #[arg(long, default_value = "bibtex")]
         format: String,
     },
+    /// Render PDF pages to PNG (cache dir, never the vault) to look at figures or equations
+    #[cfg(feature = "ocr")]
+    Render {
+        /// Citekey (its vault PDF) or a PDF path
+        input: String,
+        /// Pages, e.g. 3 or 2,5-6
+        #[arg(long)]
+        pages: String,
+        #[arg(long, default_value_t = litsearch::render::DEFAULT_DPI)]
+        dpi: f32,
+        /// Longest edge in pixels; the DPI is lowered to fit
+        #[arg(long, default_value_t = litsearch::render::DEFAULT_MAX_PX)]
+        max_px: u32,
+        /// Directory for p<N>.png (default: ~/.cache/lit/render/<key-or-sha>)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// PDF to markdown for any PDF; `lit pdf info <path>` for a quick triage
     Pdf {
         /// `<path-or-url>` or `info <path-or-url>`
@@ -279,6 +296,68 @@ fn run(cli: Cli, json_out: bool) -> Result<(), Failure> {
                 "wikilink" => println!("[[@{key}]]"),
                 "json" => print_json(&serde_json::to_value(&e)?),
                 o => return Err(anyhow!("unknown format `{o}` (bibtex|wikilink|json)").into()),
+            }
+        }
+        #[cfg(feature = "ocr")]
+        Cmd::Render {
+            input,
+            pages,
+            dpi,
+            max_px,
+            out,
+        } => {
+            let (bytes, name) = if std::path::Path::new(input).is_file() {
+                let bytes = std::fs::read(input).map_err(anyhow::Error::from)?;
+                let sha = vault::sha256_hex(&bytes);
+                (bytes, sha[..16].to_string())
+            } else {
+                let cfg = cfg(&cli)?;
+                let note = vault::note_path_for(&cfg, input);
+                let pdf = note
+                    .is_file()
+                    .then(|| vault::parse_note(&cfg, &note))
+                    .transpose()?
+                    .and_then(|n| n.resolve_pdf(&cfg))
+                    .ok_or_else(|| {
+                        Failure::Structured(json!({
+                            "error": "not_found",
+                            "message": format!("`{input}` is neither a file nor a paper with a PDF"),
+                        }))
+                    })?;
+                (
+                    std::fs::read(&pdf).map_err(anyhow::Error::from)?,
+                    input.clone(),
+                )
+            };
+            let dir = out
+                .clone()
+                .unwrap_or_else(|| litsearch::config::cache_dir().join("render").join(&name));
+            // Never write into the vault.
+            if let Ok(cfg) = cfg(&cli) {
+                let abs = std::path::absolute(&dir).map_err(anyhow::Error::from)?;
+                if abs.starts_with(std::path::absolute(&cfg.vault).unwrap_or(cfg.vault)) {
+                    return Err(anyhow!("--out must not be inside the vault").into());
+                }
+            }
+            let done = litsearch::render::render(
+                &bytes,
+                &litsearch::render::Options {
+                    pages,
+                    dpi: *dpi,
+                    max_px: *max_px,
+                    out_dir: &dir,
+                },
+            )?;
+            if json_out {
+                let pages: Vec<_> = done
+                    .iter()
+                    .map(|(p, f)| json!({"page": p, "path": f.display().to_string()}))
+                    .collect();
+                print_json(&json!({ "pages": pages }));
+            } else {
+                for (_, f) in &done {
+                    println!("{}", f.display());
+                }
             }
         }
         Cmd::Pdf {
