@@ -16,6 +16,7 @@ fn opts() -> ConvertOptions {
         ocr: OcrMode::Off,
         progress: false,
         settle_secs: 0,
+        follow: false,
         ..Default::default()
     }
 }
@@ -246,4 +247,98 @@ fn read_get_cite() {
     let e = vault::bib_entry(cfg, "doe1999combloop").unwrap();
     assert!(e.raw.starts_with("@article{doe1999combloop,"));
     assert!(vault::bib_entry(cfg, "nope").is_err());
+}
+
+fn move_pdf_flat(f: &Fixture, key: &str) {
+    let flat = f.cfg.vault.join(format!("SYSTEM/BIBLIB/{key}.pdf"));
+    std::fs::rename(f.pdf(key), &flat).unwrap(); // a rename keeps the mtime
+    std::fs::remove_dir(f.cfg.vault.join(format!("SYSTEM/BIBLIB/{key}"))).unwrap();
+}
+
+#[test]
+fn moved_pdf_only_updates_the_recorded_path() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    convert::run(cfg, &opts()).unwrap();
+    let key = "doe1999combloop";
+    let before = std::fs::read_to_string(cfg.md_path(key)).unwrap();
+    assert!(before.contains("source_pdf: SYSTEM/BIBLIB/doe1999combloop/doe1999combloop.pdf"));
+
+    // BibLib flattens the layout; the note still links the old path, so the flat file is
+    // found by the fallback
+    move_pdf_flat(&f, key);
+    let r = status::report(cfg, false).unwrap();
+    assert!(r.missing_md.is_empty(), "{r:?}");
+    assert!(r.stale_md.iter().all(|s| s.citekey != key), "{r:?}");
+    let s = convert::run(cfg, &opts()).unwrap();
+    assert_eq!(
+        (s.md_written, s.md_current, s.errors.len()),
+        (0, 2, 0),
+        "{s:?}"
+    );
+    let after = std::fs::read_to_string(cfg.md_path(key)).unwrap();
+    assert!(after.contains("source_pdf: SYSTEM/BIBLIB/doe1999combloop.pdf"));
+    // nothing was extracted again: same body and generation time, only the path differs
+    assert_eq!(
+        after.replace("doe1999combloop.pdf", "doe1999combloop/doe1999combloop.pdf"),
+        before
+    );
+
+    // once the note's link is updated too, the same holds
+    let note = vault::note_path_for(cfg, key);
+    let text = std::fs::read_to_string(&note).unwrap();
+    std::fs::write(
+        &note,
+        text.replace(
+            "BIBLIB/doe1999combloop/doe1999combloop.pdf",
+            "BIBLIB/doe1999combloop.pdf",
+        ),
+    )
+    .unwrap();
+    let s = convert::run(cfg, &opts()).unwrap();
+    assert_eq!((s.md_written, s.md_current), (0, 2), "{s:?}");
+    assert_eq!(std::fs::read_to_string(cfg.md_path(key)).unwrap(), after);
+}
+
+#[test]
+fn flat_pdf_without_a_link_and_the_attachment_link_take_precedence() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    let key = "doe1999combloop";
+    let n = vault::parse_note(cfg, &vault::note_path_for(cfg, key)).unwrap();
+    assert_eq!(
+        n.resolve_pdf_rel(cfg).as_deref(),
+        Some("SYSTEM/BIBLIB/doe1999combloop/doe1999combloop.pdf")
+    );
+    // a flat copy exists as well: the attachment link still wins
+    std::fs::copy(
+        f.pdf(key),
+        cfg.vault.join("SYSTEM/BIBLIB/doe1999combloop.pdf"),
+    )
+    .unwrap();
+    assert_eq!(
+        n.resolve_pdf_rel(cfg).as_deref(),
+        Some("SYSTEM/BIBLIB/doe1999combloop/doe1999combloop.pdf")
+    );
+    // link broken: flat first, then the old folder
+    std::fs::remove_file(f.pdf(key)).unwrap();
+    assert_eq!(
+        n.resolve_pdf_rel(cfg).as_deref(),
+        Some("SYSTEM/BIBLIB/doe1999combloop.pdf")
+    );
+}
+
+#[test]
+fn follow_waits_for_a_fresh_pdf_to_settle() {
+    let f = Fixture::new();
+    let cfg = &f.cfg;
+    let o = ConvertOptions {
+        settle_secs: 1,
+        follow: true,
+        papers: Some(vec!["doe1999combloop".into()]),
+        ..opts()
+    };
+    // just copied by the fixture: deferred, then converted once it has settled
+    let s = convert::run(cfg, &o).unwrap();
+    assert_eq!((s.md_written, s.deferred.len()), (1, 0), "{s:?}");
 }

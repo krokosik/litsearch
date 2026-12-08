@@ -55,6 +55,10 @@ enum Cmd {
         /// Defer PDFs modified less than this many seconds ago (maybe still being written)
         #[arg(long, default_value_t = convert::DEFAULT_SETTLE_SECS)]
         settle_secs: u64,
+        /// Keep going until the vault is quiet: re-scan when a note or PDF changed during the
+        /// run, and wait for deferred PDFs to settle (for the systemd service)
+        #[arg(long)]
+        follow: bool,
     },
     /// Vault and Markdown paths, missing or stale Markdown, OCR counts
     Status {
@@ -212,6 +216,7 @@ fn run(cli: Cli, json_out: bool) -> Result<(), Failure> {
             papers,
             ocr,
             settle_secs,
+            follow,
         } => {
             let cfg = cfg(&cli)?;
             // One convert per host at a time; a second run waits here.
@@ -225,6 +230,7 @@ fn run(cli: Cli, json_out: bool) -> Result<(), Failure> {
                     ocr: *ocr,
                     progress: true,
                     settle_secs: *settle_secs,
+                    follow: *follow,
                 },
             )?;
             print_json(&serde_json::to_value(&sum)?);

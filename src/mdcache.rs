@@ -120,16 +120,17 @@ pub fn stamp_current(path: &Path, mtime: i64, size: u64, retry_ocr: bool) -> boo
     })
 }
 
-/// Record a new mtime and size in an otherwise current file (the PDF was touched or copied
-/// but its bytes are the same), keeping the body.
+/// Record a new mtime, size and PDF path in an otherwise current file (the PDF was touched,
+/// copied or moved but its bytes are the same), keeping the body.
 #[cfg(feature = "convert")]
-pub fn restamp(path: &Path, mtime: i64, size: u64) -> Result<()> {
+pub fn restamp(path: &Path, mtime: i64, size: u64, source_pdf: &str) -> Result<()> {
     let text = std::fs::read_to_string(path)?;
     let (fm, body) = crate::vault::split_frontmatter(&text);
     let mut fm: MdFrontmatter =
         serde_yaml::from_str(fm.ok_or_else(|| anyhow!("{} has no frontmatter", path.display()))?)?;
     fm.source_mtime = Some(mtime);
     fm.source_size = Some(size);
+    fm.source_pdf = source_pdf.to_string();
     atomic_write(
         path,
         &format!("---\n{}---\n{body}", serde_yaml::to_string(&fm)?),
@@ -371,7 +372,11 @@ mod tests {
         // stamp shortcut, and restamp keeps the body
         assert!(stamp_current(&path, 100, 5, true));
         assert!(!stamp_current(&path, 101, 5, true));
-        restamp(&path, 200, 6).unwrap();
+        restamp(&path, 200, 6, "SYSTEM/BIBLIB/k.pdf").unwrap();
+        assert_eq!(
+            read_frontmatter(&path).unwrap().source_pdf,
+            "SYSTEM/BIBLIB/k.pdf"
+        );
         assert!(stamp_current(&path, 200, 6, true));
         assert_eq!(
             parse_pages(&std::fs::read_to_string(&path).unwrap()).len(),

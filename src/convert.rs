@@ -33,6 +33,8 @@ pub struct ConvertOptions {
     pub progress: bool,
     /// Defer PDFs modified less than this many seconds ago (0 disables).
     pub settle_secs: u64,
+    /// Keep making passes until nothing changed during one and nothing is deferred.
+    pub follow: bool,
 }
 
 /// Default for `--settle-secs`.
@@ -46,6 +48,7 @@ impl Default for ConvertOptions {
             ocr: OcrMode::Auto,
             progress: true,
             settle_secs: DEFAULT_SETTLE_SECS,
+            follow: false,
         }
     }
 }
@@ -111,10 +114,11 @@ enum Outcome {
 fn convert_one(
     cfg: &Config,
     note: &Note,
-    pdf_abs: &std::path::Path,
+    pdf_rel: &str,
     opts: &ConvertOptions,
     sum: &mut Summary,
 ) -> Result<Outcome> {
+    let pdf_abs = &cfg.vault.join(pdf_rel);
     let md_path = cfg.md_path(&note.citekey);
     let retry = retry_ocr(opts.ocr);
     let (mtime, size) = vault::file_stamp(pdf_abs)?;
@@ -127,6 +131,11 @@ fn convert_one(
         && mdcache::stamp_current(&md_path, mtime, size, retry)
         && let Some(fm) = mdcache::read_frontmatter(&md_path)
     {
+        // Same bytes under another path (BibLib moved its PDFs): only the recorded path
+        // changes, nothing is extracted again.
+        if fm.source_pdf != pdf_rel {
+            mdcache::restamp(&md_path, mtime, size, pdf_rel)?;
+        }
         return Ok(current(fm));
     }
     if is_sync_temp(pdf_abs) || unsettled(pdf_abs, opts.settle_secs) {
@@ -138,7 +147,7 @@ fn convert_one(
         && !mdcache::needs_regen(&md_path, &sha, retry)
         && let Some(fm) = mdcache::read_frontmatter(&md_path)
     {
-        mdcache::restamp(&md_path, mtime, size)?;
+        mdcache::restamp(&md_path, mtime, size, pdf_rel)?;
         return Ok(current(fm));
     }
     let ex = pdf::extract(&bytes, opts.ocr, true)?;
@@ -153,9 +162,8 @@ fn convert_one(
             ex.unresolved_ocr_pages
         ));
     }
-    let rel = note.attachment.clone().unwrap_or_default();
     let src = mdcache::Source {
-        rel: &rel,
+        rel: pdf_rel,
         sha256: &sha,
         mtime,
         size,
@@ -168,7 +176,80 @@ fn convert_one(
     })
 }
 
+/// What `convert` looks at: each selected note and its PDF, with mtimes and sizes. A change
+/// between two snapshots means the vault moved while a pass was running.
+fn fingerprint(cfg: &Config, opts: &ConvertOptions) -> Vec<String> {
+    let Ok(files) = vault::scan(cfg) else {
+        return vec![];
+    };
+    files
+        .iter()
+        .filter(|p| selected(opts, p))
+        .map(|p| {
+            let note = vault::file_stamp(p).ok();
+            let pdf = vault::parse_note(cfg, p)
+                .ok()
+                .and_then(|n| n.resolve_pdf_rel(cfg))
+                .map(|rel| (vault::file_stamp(&cfg.vault.join(&rel)).ok(), rel));
+            format!("{}:{note:?}:{pdf:?}", p.display())
+        })
+        .collect()
+}
+
+fn selected(opts: &ConvertOptions, path: &Path) -> bool {
+    opts.papers
+        .as_ref()
+        .is_none_or(|w| w.contains(&vault::citekey_of(path)))
+}
+
+/// Most passes `follow` makes, and how long it waits for deferred PDFs to settle on top of
+/// `settle_secs`.
+const MAX_PASSES: usize = 10;
+const SETTLE_GRACE_SECS: u64 = 30;
+
+/// Convert, and with `opts.follow` keep going until the vault is quiet: another pass when a
+/// note or PDF changed while one was running (a systemd path unit does not start a service
+/// that is already active, so such a change would otherwise wait for the next trigger), and
+/// when PDFs were deferred, once they have settled. Counts of written papers and OCR'd pages
+/// add up over the passes; the other fields describe the last pass.
 pub fn run(cfg: &Config, opts: &ConvertOptions) -> Result<Summary> {
+    let t0 = Instant::now();
+    if !opts.follow {
+        return run_pass(cfg, opts);
+    }
+    let (mut written, mut ocr_pages, mut warnings) = (0, 0, vec![]);
+    let mut waited = Duration::ZERO;
+    let mut passes = 0;
+    loop {
+        passes += 1;
+        let before = fingerprint(cfg, opts);
+        let mut sum = run_pass(cfg, opts)?;
+        written += sum.md_written;
+        ocr_pages += sum.ocr_pages;
+        for w in std::mem::take(&mut sum.warnings) {
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
+        let changed = fingerprint(cfg, opts) != before;
+        let patient = waited < Duration::from_secs(opts.settle_secs + SETTLE_GRACE_SECS);
+        let again = passes < MAX_PASSES && (changed || (!sum.deferred.is_empty() && patient));
+        if !again {
+            sum.md_written = written;
+            sum.ocr_pages = ocr_pages;
+            sum.warnings = warnings;
+            sum.elapsed_s = t0.elapsed().as_secs_f64();
+            return Ok(sum);
+        }
+        if !changed {
+            let nap = Duration::from_secs(5);
+            std::thread::sleep(nap);
+            waited += nap;
+        }
+    }
+}
+
+fn run_pass(cfg: &Config, opts: &ConvertOptions) -> Result<Summary> {
     let t0 = Instant::now();
     let mut sum = Summary {
         md_dir: cfg.md_dir().display().to_string(),
@@ -182,21 +263,14 @@ pub fn run(cfg: &Config, opts: &ConvertOptions) -> Result<Summary> {
             }
         }
     }
-    let targets: Vec<_> = files
-        .iter()
-        .filter(|p| {
-            opts.papers
-                .as_ref()
-                .is_none_or(|w| w.contains(&vault::citekey_of(p)))
-        })
-        .collect();
+    let targets: Vec<_> = files.iter().filter(|p| selected(opts, p)).collect();
     for (i, path) in targets.iter().enumerate() {
         sum.scanned += 1;
         let key = vault::citekey_of(path);
         let t = Instant::now();
         let res = (|| -> Result<Option<Outcome>> {
             let note = vault::parse_note(cfg, path)?;
-            let Some(pdf) = note.resolve_pdf(cfg) else {
+            let Some(pdf) = note.resolve_pdf_rel(cfg) else {
                 return Ok(None);
             };
             Ok(Some(convert_one(cfg, &note, &pdf, opts, &mut sum)?))

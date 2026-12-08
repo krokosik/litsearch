@@ -101,9 +101,9 @@ Always JSON. Reads no PDF unless `--deep` (then every PDF is hashed).
 | `orphan_md` | string[] | Markdown files whose paper note is gone |
 | `deep` | bool | |
 
-## `lit convert [--papers a,b] [--full] [--ocr auto|off|force] [--settle-secs N]`
+## `lit convert [--papers a,b] [--full] [--ocr auto|off|force] [--settle-secs N] [--follow]`
 
-Library host only. Writes `.litsearch/md/<key>.md` (creating the directory) and prints a JSON summary on stdout;
+Library host only. `--follow` re-scans until nothing changes and deferred PDFs have settled. Writes `.litsearch/md/<key>.md` (creating the directory) and prints a JSON summary on stdout;
 progress lines go to stderr. `--full` converts again even when current; `--ocr force` OCRs
 every page and implies `--full`. An unchanged PDF is skipped by mtime and size, without
 hashing. Exit 1 when any paper failed (the summary is still printed).

@@ -14,7 +14,7 @@ All commands run offline in the calling process. Output is JSON when stdout is p
 
 | Command | What |
 | --- | --- |
-| `lit convert [--papers a,b] [--full] [--ocr auto\|off\|force] [--settle-secs N]` | library host only (feature `convert`): PDFs to `<vault>/.litsearch/md/<citekey>.md`; prints a JSON summary |
+| `lit convert [--papers a,b] [--full] [--ocr auto\|off\|force] [--settle-secs N] [--follow]` | library host only (feature `convert`): PDFs to `<vault>/.litsearch/md/<citekey>.md`; prints a JSON summary |
 | `lit status [--deep]` | vault and Markdown paths, papers with missing or stale Markdown, OCR page counts |
 | `lit read <key> [--pages 2-4] [--max-chars N]` | page-sliced Markdown from the cache |
 | `lit get <key>` | metadata, abstract, tags, notes and annotations from the paper note |
@@ -35,8 +35,8 @@ binary is a read-only client: `read`, `get`, `cite`, `status` and `pdf` work, `p
 on any host, and nothing writes into the vault. In that build `lit status` says conversion happens on the library host, and a missing
 Markdown (`md_missing`) hints that it will appear after the next conversion there.
 
-The library host triggers `lit convert` itself (a systemd path unit on the vault plus an hourly
-timer, declared in the NixOS config); by hand, run `lit convert` or `lit convert --papers key`.
+The library host triggers `lit convert` itself (a systemd path unit on `SYSTEM/BIBLIB` and
+`ZETA/PAPERS`, declared in the NixOS config, runs `lit convert --follow`); by hand, run `lit convert` or `lit convert --papers key`.
 
 - **Lock.** One `lit convert` per host at a time: an exclusive `flock` on
   `$XDG_CACHE_HOME/lit/convert.lock` (default `~/.cache/lit/`, never synced). A second run
@@ -45,6 +45,15 @@ timer, declared in the NixOS config); by hand, run `lit convert` or `lit convert
   still be getting written. It is skipped and listed under `deferred` in the summary; the next
   run converts it. Syncthing temp files (`.syncthing.*.tmp`, `~syncthing~*.tmp`) are never
   converted.
+- **Follow.** `--follow` keeps going until the vault is quiet: it re-scans when a note or PDF
+  changed while a pass was running (a path unit does not restart a service that is already
+  running, so that change would otherwise be missed), and waits for deferred PDFs to settle
+  (up to `--settle-secs` plus 30 s, at most 10 passes). Written papers and OCR'd pages add up
+  over the passes.
+- **Where the PDF is.** From the note's `attachment` link, else `SYSTEM/BIBLIB/<key>.pdf`, else
+  `SYSTEM/BIBLIB/<key>/<key>.pdf`. When the PDF moves (same size and mtime) the Markdown is not
+  extracted again; only `source_pdf` in its frontmatter is rewritten, and `status` does not
+  call it stale.
 
 A PDF whose mtime and size match
 the `source_mtime`/`source_size` recorded in the Markdown frontmatter is skipped without being

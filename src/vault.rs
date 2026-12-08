@@ -348,11 +348,25 @@ pub fn parse_note(cfg: &Config, path: &Path) -> Result<Note> {
 }
 
 impl Note {
-    /// Absolute PDF path if the attachment resolves to an existing file.
+    /// Vault-relative path of the paper's PDF, if it exists. The layout of
+    /// `SYSTEM/BIBLIB` changes (BibLib moved from one folder per paper to flat files), so
+    /// nothing is hardcoded: the note's `attachment` link first, then
+    /// `SYSTEM/BIBLIB/<key>.pdf`, then `SYSTEM/BIBLIB/<key>/<key>.pdf`.
+    pub fn resolve_pdf_rel(&self, cfg: &Config) -> Option<String> {
+        let k = &self.citekey;
+        self.attachment
+            .iter()
+            .cloned()
+            .chain([
+                format!("SYSTEM/BIBLIB/{k}.pdf"),
+                format!("SYSTEM/BIBLIB/{k}/{k}.pdf"),
+            ])
+            .find(|rel| cfg.vault.join(rel).is_file())
+    }
+
+    /// Absolute PDF path, see [`Note::resolve_pdf_rel`].
     pub fn resolve_pdf(&self, cfg: &Config) -> Option<PathBuf> {
-        let rel = self.attachment.as_ref()?;
-        let p = cfg.vault.join(rel);
-        p.is_file().then_some(p)
+        self.resolve_pdf_rel(cfg).map(|rel| cfg.vault.join(rel))
     }
 
     pub fn wikilink(&self) -> String {
